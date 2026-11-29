@@ -315,18 +315,28 @@ class VendorFileUploadView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
+        business = BusinessProfile.objects.filter(vendor=request.user).first()
+        tenant_business = getattr(request, "business", None)
+        if tenant_business is not None and (
+            business is None or business.id != tenant_business.id
+        ):
+            raise NotFound("Business profile not found.")
+        if business is None:
+            raise NotFound("Business profile not found.")
+
         serializer = FileUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
         try:
-            file_obj = file_service.upload(
+            file_obj = file_service.vendor_upload(
                 values["file"],
+                business=business,
+                creator=request.user,
+                asset_type="product",
                 storage_alias=values["storage_alias"],
                 metadata=values["metadata"],
-                created_by=request.user,
             )
         except FileService.Error as exc:
-            from rest_framework.exceptions import ValidationError
             raise ValidationError(str(exc)) from exc
         return api_response(
             True, "File uploaded.",

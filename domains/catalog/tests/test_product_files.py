@@ -55,7 +55,7 @@ class ProductFileTests(APITestCase):
     def upload(self, name="photo.jpg", content=b"image-data"):
         return self.file_service.upload(
             SimpleUploadedFile(name, content, content_type="image/jpeg"),
-            created_by=self.user,
+            creator=self.user,
         )
 
     def test_file_can_be_shared_but_not_duplicated_per_product(self):
@@ -150,7 +150,7 @@ class ProductFileTests(APITestCase):
     def test_role_must_match_file_type(self):
         file = self.file_service.upload(
             SimpleUploadedFile("clip.mp4", b"video", content_type="video/mp4"),
-            created_by=self.user,
+            creator=self.user,
         )
 
         response = self.client.post(

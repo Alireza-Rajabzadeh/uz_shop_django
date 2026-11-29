@@ -5,8 +5,9 @@ import uuid
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.core.files.storage import storages
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -26,6 +27,7 @@ class FileService:
     STATUS_AVAILABLE = "available"
     STATUS_FAILED = "failed"
     STATUS_DELETED = "deleted"
+    VENDOR_ASSET_TYPES = ("product", "banner", "slider", "logo", "document")
     ORDERING_FIELDS = {
         "created_at",
         "updated_at",
@@ -77,9 +79,45 @@ class FileService:
             uploaded_file.seek(0)
         return checksum.hexdigest(), size
 
+    @staticmethod
+    def _resolve_creator(creator):
+        if creator is None:
+            return None, None
+        if hasattr(creator, "is_authenticated") and not creator.is_authenticated:
+            return None, None
+        if not isinstance(creator, models.Model) or creator.pk is None:
+            raise FileService.Error("File creator must be a saved model instance.")
+        return ContentType.objects.get_for_model(creator), creator.pk
+
+    def _vendor_object_prefix(self, business, asset_type):
+        if not isinstance(business, models.Model) or business.pk is None:
+            raise self.Error("A saved business is required for vendor file uploads.")
+        normalized_asset = (asset_type or "").strip().strip("/")
+        if not normalized_asset or normalized_asset not in self.VENDOR_ASSET_TYPES:
+            raise self.Error(f"Invalid vendor file asset type '{asset_type}'.")
+        template = getattr(settings, "BUSINESS_FILE_STORAGE_TEMPLATE", "")
+        if (
+            not isinstance(template, str)
+            or "{business_id}" not in template
+            or "{asset_type}" not in template
+        ):
+            raise self.Error(
+                "BUSINESS_FILE_STORAGE_TEMPLATE must define {business_id} and {asset_type}."
+            )
+        try:
+            prefix = template.format(
+                business_id=business.pk,
+                asset_type=normalized_asset,
+            ).strip("/")
+        except (KeyError, ValueError, IndexError) as exc:
+            raise self.Error("Invalid BUSINESS_FILE_STORAGE_TEMPLATE.") from exc
+        if not prefix or any(part in {"", ".", ".."} for part in prefix.split("/")):
+            raise self.Error("Invalid managed file object prefix.")
+        return prefix
+
     def upload(
         self, uploaded_file, *, storage_alias="default", metadata=None,
-        created_by=None, object_prefix="files",
+        creator=None, created_by=None, object_prefix="files",
     ):
         if metadata is not None and not isinstance(metadata, dict):
             raise self.Error("File metadata must be a JSON object.")
@@ -89,6 +127,8 @@ class FileService:
             part in {"", ".", ".."} for part in object_prefix.split("/")
         ):
             raise self.Error("Invalid managed file object prefix.")
+        effective_creator = creator if creator is not None else created_by
+        creator_type, creator_id = self._resolve_creator(effective_creator)
         file_id = uuid.uuid4()
         extension = self._extension(uploaded_file.name)
         content_type = (
@@ -112,7 +152,8 @@ class FileService:
             size=size,
             checksum=checksum,
             metadata=metadata or {},
-            created_by=created_by if getattr(created_by, "is_authenticated", False) else None,
+            creator_type=creator_type,
+            creator_id=creator_id,
         )
         saved_key = None
         try:
@@ -131,6 +172,25 @@ class FileService:
             file.status = self._status(self.STATUS_FAILED)
             file.save(update_fields=["status", "updated_at"])
             raise self.Error("The file could not be stored.", file=file) from exc
+
+    def vendor_upload(
+        self,
+        uploaded_file,
+        *,
+        business,
+        creator,
+        asset_type,
+        storage_alias="default",
+        metadata=None,
+    ):
+        object_prefix = self._vendor_object_prefix(business, asset_type)
+        return self.upload(
+            uploaded_file,
+            storage_alias=storage_alias,
+            metadata=metadata,
+            creator=creator,
+            object_prefix=object_prefix,
+        )
 
     def url(self, file):
         if file.status.name != self.STATUS_AVAILABLE:
@@ -216,7 +276,7 @@ class FileService:
         return file
 
     def list(self, *, search="", status=None, file_type=None, storage_alias=None, directory=None, ordering="-created_at"):
-        queryset = File.objects.select_related("status", "created_by")
+        queryset = File.objects.select_related("status", "creator_type")
         if search:
             queryset = queryset.filter(
                 Q(original_name__icontains=search)

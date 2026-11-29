@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     PublicLandingPage,
+    VendorContentFileUploadView,
     VendorContentOptionsView,
     VendorLandingPageView,
     VendorPageView,
@@ -73,5 +74,9 @@ urlpatterns = [
         "vendor/suggestions",
         VendorContentOptionsView.as_view(),
         {"option_type": "suggestions"},
+    ),
+    path(
+        "vendor/files/upload",
+        VendorContentFileUploadView.as_view(),
     ),
 ]

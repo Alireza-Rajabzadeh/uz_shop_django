@@ -75,7 +75,7 @@ class FileListCreate(AdminFileAPIView):
                 values["file"],
                 storage_alias=values["storage_alias"],
                 metadata=values["metadata"],
-                created_by=request.user,
+                creator=request.user,
             )
         except FileService.Error as exc:
             self.service_error(exc)
@@ -108,7 +108,7 @@ class FileDetail(AdminFileAPIView):
     @staticmethod
     def get_object(file_id):
         try:
-            return File.objects.select_related("status", "created_by").get(pk=file_id)
+            return File.objects.select_related("status", "creator_type").get(pk=file_id)
         except File.DoesNotExist as exc:
             raise NotFound("File not found.") from exc
 

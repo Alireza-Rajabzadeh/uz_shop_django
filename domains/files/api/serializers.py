@@ -13,6 +13,7 @@ class FileStatusSerializer(serializers.ModelSerializer):
 
 class FileReadSerializer(serializers.ModelSerializer):
     status = FileStatusSerializer(read_only=True)
+    creator_model = serializers.CharField(read_only=True)
     url = serializers.SerializerMethodField()
 
     class Meta:
@@ -20,7 +21,8 @@ class FileReadSerializer(serializers.ModelSerializer):
         fields = [
             "id", "status", "storage_alias", "object_key", "original_name",
             "file_type", "content_type", "extension", "size", "checksum",
-            "metadata", "created_by", "created_at", "updated_at", "deleted_at", "url",
+            "metadata", "creator_id", "creator_model", "created_at",
+            "updated_at", "deleted_at", "url",
         ]
 
     def get_url(self, obj):

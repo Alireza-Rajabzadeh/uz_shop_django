@@ -1,14 +1,17 @@
 import json
 
 from django.utils.translation import gettext as _
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from core.responses import api_response
 from domains.business.models import BusinessProfile
 from domains.catalog.services import CategoryService, ProductService
+from domains.files.api.serializers import FileUploadSerializer
+from domains.files.services import FileService
 from domains.vendor.auth import VendorJWTAuthentication
 from ..contracts import CONTRACTS_FILE
 from ..models import SuggestionPage
@@ -108,3 +111,37 @@ class VendorContentOptionsView(APIView):
         data = self.paginate_queryset(queryset)
         data["results"] = [serializer_fn(item) for item in data["results"]]
         return api_response(data=data)
+
+
+class VendorContentFileUploadView(APIView):
+    authentication_classes = [VendorJWTAuthentication]
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        business = VendorContentOptionsView._get_business(request)
+        tenant_business = getattr(request, "business", None)
+        if tenant_business is not None and business.id != tenant_business.id:
+            raise NotFound(_("Business profile not found."))
+
+        serializer = FileUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        file_service = FileService()
+        try:
+            file_obj = file_service.vendor_upload(
+                values["file"],
+                business=business,
+                creator=request.user,
+                asset_type="banner",
+                storage_alias=values["storage_alias"],
+                metadata=values["metadata"],
+            )
+        except FileService.Error as exc:
+            raise ValidationError(str(exc)) from exc
+        return api_response(
+            True,
+            "File uploaded.",
+            {"id": str(file_obj.id), "url": file_service.url(file_obj)},
+            status_code=201,
+        )

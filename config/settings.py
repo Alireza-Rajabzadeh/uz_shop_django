@@ -275,6 +275,7 @@ FILE_STORAGE_ALIASES = [
     if alias.strip()
 ]
 FILE_MAX_UPLOAD_SIZE = 20 * 1024 * 1024
+BUSINESS_FILE_STORAGE_TEMPLATE = "businesses/{business_id}/{asset_type}"
 
 STORAGE_BACKEND = os.getenv(
     "STORAGE_BACKEND", "django.core.files.storage.FileSystemStorage"

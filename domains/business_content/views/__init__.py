@@ -2,6 +2,7 @@ from core.services import CacheService
 from ..services.landing_page_content_resolver import LandingPageContentResolver
 
 from .options import (
+    VendorContentFileUploadView,
     VendorContentOptionsView,
     read_component_contracts,
     serialize_category_option,
@@ -40,6 +41,7 @@ __all__ = [
     "PublicLandingPage",
     "VendorCategoryOptionList",
     "VendorComponentContractList",
+    "VendorContentFileUploadView",
     "VendorContentOptionsView",
     "VendorLandingPageDetail",
     "VendorLandingPageList",

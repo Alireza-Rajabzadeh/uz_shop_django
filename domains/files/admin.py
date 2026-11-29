@@ -26,6 +26,6 @@ class FileAdmin(ModelAdmin):
     search_fields = ["original_name", "object_key", "checksum"]
     readonly_fields = [
         "id", "status", "storage_alias", "object_key", "original_name", "file_type",
-        "content_type", "extension", "size", "checksum", "created_by", "created_at",
-        "updated_at", "deleted_at",
+        "content_type", "extension", "size", "checksum", "creator_type", "creator_id",
+        "creator_model", "created_at", "updated_at", "deleted_at",
     ]

@@ -1,14 +1,21 @@
 import hashlib
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
+from django.contrib.contenttypes.models import ContentType
 from django.core.files.storage import InMemoryStorage, storages
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APITestCase
 
+from domains.business.models import BusinessProfile
 from domains.files.models import File, FileStatus
 from domains.files.services import FileService
 from domains.payments.models import PaymentChannel
+from domains.vendor.enums.VendorStatusEnum import VendorStatusEnum
+from domains.vendor.models import Vendor, VendorStatus
 
 
 IN_MEMORY_STORAGES = {
@@ -122,6 +129,150 @@ class FileServiceTests(TestCase):
         self.assertTrue(storages["secondary"].exists(file.object_key))
         self.assertFalse(storages["default"].exists(old_key))
 
+    def test_upload_without_creator_leaves_creator_fields_null(self):
+        file = self.upload()
+
+        self.assertIsNone(file.creator_type)
+        self.assertIsNone(file.creator_id)
+        self.assertIsNone(file.creator)
+        self.assertEqual(file.creator_model, "")
+
+    def test_upload_with_unauthenticated_creator_leaves_creator_fields_null(self):
+        file = self.service.upload(
+            SimpleUploadedFile("anon.txt", b"anon", content_type="text/plain"),
+            creator=AnonymousUser(),
+        )
+
+        self.assertIsNone(file.creator_type)
+        self.assertIsNone(file.creator_id)
+        self.assertIsNone(file.creator)
+        self.assertEqual(file.creator_model, "")
+
+    def test_upload_with_user_and_vendor_creators_resolves_polymorphic_relation(self):
+        user = get_user_model().objects.create_user(
+            username="file-creator-user", password="password"
+        )
+        vendor_status, _ = VendorStatus.objects.get_or_create(
+            id=VendorStatusEnum.ACTIVE.value,
+            defaults={"name": "active", "title": "Active"},
+        )
+        vendor = Vendor.objects.create_user(
+            phone="09120001122",
+            password="password",
+            first_name="Ali",
+            last_name="Seller",
+            national_id="1230001122",
+            status=vendor_status,
+        )
+
+        user_file = self.service.upload(
+            SimpleUploadedFile("u.txt", b"u", content_type="text/plain"),
+            creator=user,
+        )
+        vendor_file = self.service.upload(
+            SimpleUploadedFile("v.txt", b"v", content_type="text/plain"),
+            creator=vendor,
+        )
+
+        user_file.refresh_from_db()
+        vendor_file.refresh_from_db()
+
+        self.assertEqual(user_file.creator_type, ContentType.objects.get_for_model(user))
+        self.assertEqual(user_file.creator_id, user.pk)
+        self.assertEqual(user_file.creator, user)
+        self.assertEqual(
+            user_file.creator_model,
+            f"{user._meta.app_label}.{user._meta.model_name}",
+        )
+
+        self.assertEqual(vendor_file.creator_type, ContentType.objects.get_for_model(Vendor))
+        self.assertEqual(vendor_file.creator_id, vendor.pk)
+        self.assertEqual(vendor_file.creator, vendor)
+        self.assertEqual(vendor_file.creator_model, "vendor.vendor")
+
+    def test_upload_created_by_alias_backward_compatibility_and_priority(self):
+        user = get_user_model().objects.create_user(
+            username="alias-user", password="password"
+        )
+        vendor_status, _ = VendorStatus.objects.get_or_create(
+            id=VendorStatusEnum.ACTIVE.value,
+            defaults={"name": "active", "title": "Active"},
+        )
+        vendor = Vendor.objects.create_user(
+            phone="09120001133",
+            password="password",
+            first_name="Reza",
+            last_name="Seller",
+            national_id="1230001133",
+            status=vendor_status,
+        )
+
+        legacy_file = self.service.upload(
+            SimpleUploadedFile("legacy.txt", b"legacy", content_type="text/plain"),
+            created_by=user,
+        )
+        precedence_file = self.service.upload(
+            SimpleUploadedFile("precedence.txt", b"prec", content_type="text/plain"),
+            creator=vendor,
+            created_by=user,
+        )
+
+        self.assertEqual(legacy_file.creator, user)
+        self.assertEqual(precedence_file.creator, vendor)
+
+    def test_vendor_upload_generates_business_asset_prefixes_and_delegates(self):
+        vendor_status, _ = VendorStatus.objects.get_or_create(
+            id=VendorStatusEnum.ACTIVE.value,
+            defaults={"name": "active", "title": "Active"},
+        )
+        vendor = Vendor.objects.create_user(
+            phone="09120001144",
+            password="password",
+            first_name="Media",
+            last_name="Vendor",
+            national_id="1230001144",
+            status=vendor_status,
+        )
+        business = BusinessProfile.objects.create(
+            id=9912,
+            vendor=vendor,
+            business_name="Media Shop",
+            display_name="Media Shop",
+        )
+
+        for asset_type in ("product", "banner", "slider", "logo", "document"):
+            uploaded = self.service.vendor_upload(
+                SimpleUploadedFile(f"{asset_type}.png", b"png-bytes", content_type="image/png"),
+                business=business,
+                creator=vendor,
+                asset_type=asset_type,
+                metadata={"asset": asset_type},
+            )
+            self.assertEqual(
+                uploaded.object_key,
+                f"businesses/{business.id}/{asset_type}/{uploaded.id}.png",
+            )
+            self.assertEqual(uploaded.creator, vendor)
+            self.assertEqual(uploaded.creator_model, "vendor.vendor")
+            self.assertEqual(uploaded.metadata, {"asset": asset_type})
+
+        with self.assertRaises(FileService.Error):
+            self.service.vendor_upload(
+                SimpleUploadedFile("bad.png", b"data", content_type="image/png"),
+                business=business,
+                creator=vendor,
+                asset_type="invalid-type",
+            )
+
+        with override_settings(BUSINESS_FILE_STORAGE_TEMPLATE="businesses/static"):
+            with self.assertRaises(FileService.Error):
+                self.service.vendor_upload(
+                    SimpleUploadedFile("bad-tpl.png", b"data", content_type="image/png"),
+                    business=business,
+                    creator=vendor,
+                    asset_type="banner",
+                )
+
 
 @override_settings(STORAGES=FAILING_STORAGES, FILE_STORAGE_ALIASES=["default"])
 class FailedUploadTests(TestCase):
@@ -156,6 +307,12 @@ class FileAPITests(APITestCase):
         file_id = upload.data["data"]["id"]
         self.assertEqual(upload.data["data"]["file_type"], "document")
         self.assertIsNotNone(upload.data["data"]["url"])
+        self.assertNotIn("created_by", upload.data["data"])
+        self.assertEqual(upload.data["data"]["creator_id"], self.user.pk)
+        self.assertEqual(
+            upload.data["data"]["creator_model"],
+            f"{self.user._meta.app_label}.{self.user._meta.model_name}",
+        )
 
         listing = self.client.get("/api/files/", {"search": "manual", "page_size": 1})
         self.assertEqual(listing.status_code, 200)
@@ -227,6 +384,70 @@ class FileAPITests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(File.objects.count(), 0)
 
+
+class FileCreatorMigrationTests(TransactionTestCase):
+    migrate_from = [("files", "0002_file_statuses")]
+    migrate_to = [("files", "0003_file_polymorphic_creator")]
+
+    def setUp(self):
+        super().setUp()
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.migrate_from)
+        apps = executor.loader.project_state(self.migrate_from).apps
+
+        User = apps.get_model("auth", "User")
+        FileStatus = apps.get_model("files", "FileStatus")
+        OldFile = apps.get_model("files", "File")
+
+        self.user = User.objects.create(username="migrated-file-owner")
+        status, _ = FileStatus.objects.get_or_create(name="available")
+        self.with_creator = OldFile.objects.create(
+            status=status,
+            storage_alias="default",
+            object_key="files/migrated-owned.png",
+            original_name="migrated-owned.png",
+            file_type="image",
+            content_type="image/png",
+            extension="png",
+            size=12,
+            checksum="abc123",
+            created_by_id=self.user.id,
+        )
+        self.without_creator = OldFile.objects.create(
+            status=status,
+            storage_alias="default",
+            object_key="files/migrated-anon.png",
+            original_name="migrated-anon.png",
+            file_type="image",
+            content_type="image/png",
+            extension="png",
+            size=12,
+            checksum="def456",
+            created_by_id=None,
+        )
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.migrate_to)
+        self.apps = executor.loader.project_state(self.migrate_to).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
+    def test_existing_file_records_retain_user_creator_after_migration(self):
+        NewFile = self.apps.get_model("files", "File")
+        ContentType = self.apps.get_model("contenttypes", "ContentType")
+
+        owned = NewFile.objects.get(pk=self.with_creator.pk)
+        anon = NewFile.objects.get(pk=self.without_creator.pk)
+        user_ct = ContentType.objects.get(app_label="auth", model="user")
+
+        self.assertEqual(owned.creator_type_id, user_ct.id)
+        self.assertEqual(owned.creator_id, self.user.id)
+        self.assertIsNone(anon.creator_type_id)
+        self.assertIsNone(anon.creator_id)
+
     @override_settings(FILE_MAX_UPLOAD_SIZE=3)
     def test_upload_rejects_file_over_size_limit(self):
         response = self.client.post(
@@ -237,3 +458,67 @@ class FileAPITests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(File.objects.count(), 0)
+
+
+class FileCreatorMigrationTests(TransactionTestCase):
+    migrate_from = [("files", "0002_file_statuses")]
+    migrate_to = [("files", "0003_file_polymorphic_creator")]
+
+    def setUp(self):
+        super().setUp()
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.migrate_from)
+        apps = executor.loader.project_state(self.migrate_from).apps
+
+        User = apps.get_model("auth", "User")
+        FileStatus = apps.get_model("files", "FileStatus")
+        OldFile = apps.get_model("files", "File")
+
+        self.user = User.objects.create(username="migrated-file-owner")
+        status, _ = FileStatus.objects.get_or_create(name="available")
+        self.with_creator = OldFile.objects.create(
+            status=status,
+            storage_alias="default",
+            object_key="files/migrated-owned.png",
+            original_name="migrated-owned.png",
+            file_type="image",
+            content_type="image/png",
+            extension="png",
+            size=12,
+            checksum="abc123",
+            created_by_id=self.user.id,
+        )
+        self.without_creator = OldFile.objects.create(
+            status=status,
+            storage_alias="default",
+            object_key="files/migrated-anon.png",
+            original_name="migrated-anon.png",
+            file_type="image",
+            content_type="image/png",
+            extension="png",
+            size=12,
+            checksum="def456",
+            created_by_id=None,
+        )
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.migrate_to)
+        self.apps = executor.loader.project_state(self.migrate_to).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
+    def test_existing_file_records_retain_user_creator_after_migration(self):
+        NewFile = self.apps.get_model("files", "File")
+        ContentType = self.apps.get_model("contenttypes", "ContentType")
+
+        owned = NewFile.objects.get(pk=self.with_creator.pk)
+        anon = NewFile.objects.get(pk=self.without_creator.pk)
+        user_ct = ContentType.objects.get(app_label="auth", model="user")
+
+        self.assertEqual(owned.creator_type_id, user_ct.id)
+        self.assertEqual(owned.creator_id, self.user.id)
+        self.assertIsNone(anon.creator_type_id)
+        self.assertIsNone(anon.creator_id)
