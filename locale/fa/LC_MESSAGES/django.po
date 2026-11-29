@@ -1910,6 +1910,14 @@ msgstr "به علاقه‌مندی‌ها اضافه شد."
 msgid "Removed from wishlist."
 msgstr "از علاقه‌مندی‌ها حذف شد."
 
+#: domains/business_content/views/vendor_page.py:75
+msgid "Invalid page context."
+msgstr "بستر صفحه نامعتبر است."
+
+#: domains/business_content/views/vendor_page.py:93
+msgid "exclude_component_ids must be a list of component IDs."
+msgstr "فیلد exclude_component_ids باید فهرستی از شناسه‌های کامپوننت باشد."
+
 #~ msgid ""
 #~ "No active business offer exists for this variant. Create a BusinessOffer "
 #~ "before applying a price."

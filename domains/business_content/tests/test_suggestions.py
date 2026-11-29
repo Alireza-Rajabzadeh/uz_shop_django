@@ -37,6 +37,11 @@ class SuggestionPageModelTests(TestCase):
         self.assertEqual(home.context, SuggestionPage.Context.PAGE)
         self.assertFalse(SuggestionPage.objects.get(slug="faq").required)
 
+        footer = SuggestionPage.objects.get(slug="footer")
+        self.assertEqual(footer.title, "فوتر")
+        self.assertFalse(footer.required)
+        self.assertEqual(footer.context, SuggestionPage.Context.FOOTER)
+
     def test_context_vocabulary_is_the_contract_vocabulary(self):
         # `contracts.ALLOWED_CONTEXTS` is what a contract may declare and
         # `SuggestionPage.Context` is what a row may hold; if they ever drift,

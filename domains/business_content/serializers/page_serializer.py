@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from django.core.validators import validate_unicode_slug
 from rest_framework import serializers
 
@@ -25,6 +27,7 @@ class PageSerializer(BusinessSlugScopeMixin, serializers.ModelSerializer):
             "business",
             "title",
             "slug",
+            "context",
             "draft_content",
             "published_content",
             "status",
@@ -34,3 +37,13 @@ class PageSerializer(BusinessSlugScopeMixin, serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "business", "created_at", "updated_at"]
+
+    def create(self, validated_data):
+        initial = getattr(self, "initial_data", None)
+        context_provided = isinstance(initial, Mapping) and "context" in initial
+        if (
+            not context_provided
+            and str(validated_data.get("slug", "")).strip().lower() == "footer"
+        ):
+            validated_data["context"] = Page.Context.SECTION
+        return super().create(validated_data)

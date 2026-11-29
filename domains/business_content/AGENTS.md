@@ -55,7 +55,7 @@ Catalog / Inventory / Business
 
 ## Models
 
-- `Page` — table `business_content_page`. `business` FK (required, `related_name="business_content_pages"`), plus `title`, `slug`, `draft_content` / `published_content` JSON, `status` (`draft` / `published` / `archived`), nullable `published_at`, `cache_ttl`, `created_at`, `updated_at`.
+- `Page` — table `business_content_page`. `business` FK (required, `related_name="business_content_pages"`), plus `title`, `slug`, `context` (`page` / `section` / `footer` / `special`, reusing `SuggestionPage.Context`, default `page`, with `footer` defaulted/backfilled to `section`), `draft_content` / `published_content` JSON, `status` (`draft` / `published` / `archived`), nullable `published_at`, `cache_ttl`, `created_at`, `updated_at`.
 - `LandingPage` — table `business_content_landing_page`, same field shape (`related_name="business_content_landing_pages"`).
 - `SEORecord` — table `business_content_seo_record`. Resource-referencing (`resource_type` + `resource_id`), unique on that pair. `resource_type` is `landing_page` or `page`, addressing rows in *this* domain's tables only.
 - `SuggestionPage` — table `business_content_suggestion_page`. Shared reference data with **no** `business` FK: it describes what the panel offers a vendor to create, and the per-business part of the flow is the `Page` that results. Fields: `title`, `descriptions`, `required`, `activate`, a globally unique `slug`, `context`, `created_at`, `updated_at`. Seeded from `data/suggestion_pages.py` by `0004` / `0005`.
@@ -107,7 +107,7 @@ Public responses are cached with `CacheService` under `business-content:*` keys,
 
 Mounted under `/api/business-content/vendor/`, JWT vendor auth + `IsAuthenticated`. The `vendor/` prefix keeps `<int:id>` detail routes unambiguous against the `<str:slug>` delivery routes.
 
-- `GET|POST /api/business-content/vendor/landing-pages` and `.../pages` — list (ordering allowlist, paged) / create.
+- `GET|POST /api/business-content/vendor/landing-pages` and `.../pages` — list (ordering allowlist, paged; `.../pages` also accepts `?context=` and `ordering=context`) / create.
 - `GET|PATCH|DELETE .../<id>` — retrieve / update / delete, always scoped to the caller's business; foreign rows 404.
 - `POST .../<id>/publish` — promote `draft_content` into `published_content`, set `published`, stamp `published_at`.
 - `GET .../<id>/preview` — resolve `draft_content` through `LandingPageContentResolver.for_authoring()`.

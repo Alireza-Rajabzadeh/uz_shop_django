@@ -1,5 +1,5 @@
 from django.utils.translation import gettext as _
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -20,7 +20,15 @@ class VendorPageView(APIView):
     permission_classes = [IsAuthenticated]
 
     model = Page
-    ordering_fields = {"id", "title", "slug", "status", "created_at", "updated_at"}
+    ordering_fields = {
+        "id",
+        "title",
+        "slug",
+        "context",
+        "status",
+        "created_at",
+        "updated_at",
+    }
 
     @staticmethod
     def _get_business(request):
@@ -46,7 +54,7 @@ class VendorPageView(APIView):
 
     def get(self, request, resource_id=None, action=None):
         if action == "preview":
-            _, instance = self.get_object(request, resource_id)
+            _business, instance = self.get_object(request, resource_id)
             if instance.status not in (Page.Status.DRAFT, Page.Status.PUBLISHED):
                 raise NotFound(_("Page not found."))
             instance.selected_content = LandingPageContentResolver.for_authoring().resolve(
@@ -55,7 +63,7 @@ class VendorPageView(APIView):
             return api_response(data=PageContentSerializer(instance).data)
 
         if resource_id is not None:
-            _, instance = self.get_object(request, resource_id)
+            _business, instance = self.get_object(request, resource_id)
             return api_response(data=PageDetailSerializer(instance).data)
 
         business = self._get_business(request)
@@ -63,14 +71,35 @@ class VendorPageView(APIView):
         field = ordering.removeprefix("-")
         if field not in self.ordering_fields:
             ordering = "-updated_at"
-        queryset = self.model.objects.filter(business=business).order_by(ordering)
+        queryset = self.model.objects.filter(business=business)
+        page_context = request.query_params.get("context", "").strip()
+        if page_context:
+            if page_context not in Page.Context.values:
+                raise ValidationError({"context": _("Invalid page context.")})
+            queryset = queryset.filter(context=page_context)
+        queryset = queryset.order_by(ordering)
         data = self.paginate_queryset(queryset, PageSerializer)
         return api_response(data=data)
 
     def post(self, request, resource_id=None, action=None):
         if action == "publish":
-            _, instance = self.get_object(request, resource_id)
-            PageService().publish_page(instance)
+            _business, instance = self.get_object(request, resource_id)
+            exclude_ids = None
+            if isinstance(request.data, dict) and "exclude_component_ids" in request.data:
+                raw_exclude = request.data.get("exclude_component_ids")
+                if raw_exclude is not None:
+                    if not isinstance(raw_exclude, list) or not all(
+                        isinstance(item, str) for item in raw_exclude
+                    ):
+                        raise ValidationError(
+                            {
+                                "exclude_component_ids": [
+                                    _("exclude_component_ids must be a list of component IDs.")
+                                ]
+                            }
+                        )
+                    exclude_ids = raw_exclude
+            PageService().publish_page(instance, exclude_component_ids=exclude_ids)
             return api_response(data=PageDetailSerializer(instance).data)
 
         business = self._get_business(request)
@@ -93,6 +122,6 @@ class VendorPageView(APIView):
         return api_response(data=PageDetailSerializer(instance).data)
 
     def delete(self, request, resource_id=None, action=None):
-        _, instance = self.get_object(request, resource_id)
+        _business, instance = self.get_object(request, resource_id)
         PageService().delete_page(instance)
         return api_response(data=None)

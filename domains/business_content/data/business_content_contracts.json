@@ -376,6 +376,11 @@
         "footer"
       ],
       "props": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether public social links should render."
+        },
         "social_keys": {
           "type": "array",
           "default": [],

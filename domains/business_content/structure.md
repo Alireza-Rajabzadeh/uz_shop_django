@@ -57,13 +57,15 @@ Wiring:
 
 ## Models
 
-`Page` and `LandingPage` share an identical field set and differ only in table,
-`related_name`, and page-shaped semantics.
+`LandingPage` and `Page` share the core authoring fields, with `Page` adding
+`context` (after `slug`, reusing `SuggestionPage.Context`: `page | section | footer | special`)
+to distinguish full pages (e.g., `home`) from reusable sections (e.g., `footer`).
 
 ```text
 business            FK(business.BusinessProfile, CASCADE, required)
 title               CharField(255)
 slug                SlugField(allow_unicode)
+context             TextChoices (`Page` only): page | section | footer | special
 draft_content       JSONField(default=dict)
 published_content   JSONField(default=dict)
 status              TextChoices: draft | published | archived
@@ -91,8 +93,8 @@ slug       globally unique (the identity used to match an existing page)
 context    page | section | footer
 ```
 
-Seeded from `data/suggestion_pages.py`: 8 rows — home, about, contact
-(`required=True`); faq, terms, privacy, shipping, returns. Re-seeding updates
+Seeded from `data/suggestion_pages.py`: 9 rows — home, about, contact
+(`required=True`); faq, terms, privacy, shipping, returns, footer (`context="footer"`). Re-seeding updates
 copy, `required`, and `context` in place by slug while leaving `activate` alone,
 so an operator's activation choice survives.
 
@@ -225,7 +227,8 @@ Notes:
 - The `vendor/` prefix exists so `<int:id>` detail routes stay unambiguous
   against the `<str:slug>` delivery routes.
 - Lists support an `ordering` allowlist (`id`, `title`, `slug`, `status`,
-  `created_at`, `updated_at`, each optionally negated) and page-number pagination.
+  `created_at`, `updated_at`, each optionally negated; `.../pages` also allows
+  `context` ordering and optional `?context=` filtering) and page-number pagination.
 - Landing-page routes additionally carry `RequiresContentLandingPage`
   (`domains/packages/permissions.py`); plain pages are not gated.
 - `publish` promotes `draft_content` into `published_content`, sets `published`,

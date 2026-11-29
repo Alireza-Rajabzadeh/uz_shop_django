@@ -367,6 +367,108 @@ class VendorContentAPITests(APITestCase):
         )
         self.assertEqual(invalid_json_response.status_code, 400)
 
+    def test_page_context_defaults_filtering_and_ordering(self):
+        home_resp = self.client.post(
+            "/api/business-content/vendor/pages",
+            {"title": "Home", "slug": "home"},
+            format="json",
+        )
+        self.assertEqual(home_resp.status_code, 201, home_resp.data)
+        self.assertEqual(home_resp.data["data"]["context"], Page.Context.PAGE)
+
+        footer_resp = self.client.post(
+            "/api/business-content/vendor/pages",
+            {"title": "Footer", "slug": "footer"},
+            format="json",
+        )
+        self.assertEqual(footer_resp.status_code, 201, footer_resp.data)
+        self.assertEqual(footer_resp.data["data"]["context"], Page.Context.SECTION)
+
+        explicit_resp = self.client.post(
+            "/api/business-content/vendor/pages",
+            {"title": "Banner Section", "slug": "hero-section", "context": "section"},
+            format="json",
+        )
+        self.assertEqual(explicit_resp.status_code, 201, explicit_resp.data)
+        self.assertEqual(explicit_resp.data["data"]["context"], Page.Context.SECTION)
+
+        sections_only = self.client.get(
+            "/api/business-content/vendor/pages?context=section&ordering=context"
+        )
+        self.assertEqual(sections_only.status_code, 200, sections_only.data)
+        self.assertEqual(
+            {row["slug"] for row in sections_only.data["data"]["results"]},
+            {"footer", "hero-section"},
+        )
+
+        pages_only = self.client.get("/api/business-content/vendor/pages?context=page")
+        self.assertEqual(pages_only.status_code, 200, pages_only.data)
+        self.assertEqual(
+            [row["slug"] for row in pages_only.data["data"]["results"]],
+            ["home"],
+        )
+
+        invalid_filter = self.client.get("/api/business-content/vendor/pages?context=unknown")
+        self.assertEqual(invalid_filter.status_code, 400, invalid_filter.data)
+
+        patch_context = self.client.patch(
+            f"/api/business-content/vendor/pages/{explicit_resp.data['data']['id']}",
+            {"context": Page.Context.FOOTER},
+            format="json",
+        )
+        self.assertEqual(patch_context.status_code, 200, patch_context.data)
+        self.assertEqual(patch_context.data["data"]["context"], Page.Context.FOOTER)
+
+    def test_publish_exclude_component_ids_preserves_draft_content(self):
+        create_resp = self.client.post(
+            "/api/business-content/vendor/pages",
+            {
+                "title": "فوتر",
+                "slug": "footer",
+                "draft_content": {
+                    "version": 1,
+                    "components": [
+                        {
+                            "id": "slot-links-1",
+                            "key": "link_list",
+                            "props": {"title": "", "links": []},
+                        },
+                        {
+                            "id": "slot-contact-1",
+                            "key": "business_contact",
+                            "props": {"show_email": True},
+                        },
+                    ],
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.data)
+        page_id = create_resp.data["data"]["id"]
+
+        bad_resp = self.client.post(
+            f"/api/business-content/vendor/pages/{page_id}/publish",
+            {"exclude_component_ids": "not-a-list"},
+            format="json",
+        )
+        self.assertEqual(bad_resp.status_code, 400, bad_resp.data)
+
+        publish_resp = self.client.post(
+            f"/api/business-content/vendor/pages/{page_id}/publish",
+            {"exclude_component_ids": ["slot-links-1"]},
+            format="json",
+        )
+        self.assertEqual(publish_resp.status_code, 200, publish_resp.data)
+        data = publish_resp.data["data"]
+        self.assertEqual(
+            [item["id"] for item in data["draft_content"]["components"]],
+            ["slot-links-1", "slot-contact-1"],
+        )
+        self.assertEqual(
+            [item["id"] for item in data["published_content"]["components"]],
+            ["slot-contact-1"],
+        )
+
     # ── selector options ─────────────────────────────────────────────
 
     def test_product_options_only_offer_business_catalog(self):

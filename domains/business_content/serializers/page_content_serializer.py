@@ -11,7 +11,7 @@ class PageContentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Page
-        fields = ["id", "title", "slug", "status", "content", "seo"]
+        fields = ["id", "title", "slug", "context", "status", "content", "seo"]
 
     def get_content(self, page):
         return LandingPageContentSerializer._normalize_content(

@@ -61,8 +61,25 @@ class PageService:
     def delete_page(self, instance):
         instance.delete()
 
-    def publish_page(self, instance):
-        instance.published_content = instance.draft_content
+    def publish_page(self, instance, exclude_component_ids=None):
+        draft = instance.draft_content
+        excluded = {
+            item_id
+            for item_id in (exclude_component_ids or [])
+            if isinstance(item_id, str) and item_id
+        }
+        if excluded and isinstance(draft, dict) and isinstance(draft.get("components"), list):
+            published = {
+                **draft,
+                "components": [
+                    component
+                    for component in draft["components"]
+                    if not (isinstance(component, dict) and component.get("id") in excluded)
+                ],
+            }
+        else:
+            published = draft
+        instance.published_content = published
         instance.status = Page.Status.PUBLISHED
         instance.published_at = timezone.now()
         instance.save()

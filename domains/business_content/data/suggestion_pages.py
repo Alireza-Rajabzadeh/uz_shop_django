@@ -71,4 +71,11 @@ SUGGESTION_PAGES = [
         "required": False,
         "context": "page",
     },
+    {
+        "slug": "footer",
+        "title": "فوتر",
+        "descriptions": "بخش فوتر در پایین صفحات فروشگاه شامل لینک‌ها، اطلاعات تماس و شبکه‌های اجتماعی.",
+        "required": False,
+        "context": "footer",
+    },
 ]
