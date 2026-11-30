@@ -355,13 +355,65 @@
           "type": "boolean",
           "default": true
         },
-        "show_working_hours": {
-          "type": "boolean",
-          "default": false
-        },
         "show_availability": {
           "type": "boolean",
           "default": true
+        }
+      }
+    },
+    {
+      "key": "roza_working_day",
+      "name": "Roza Working Day",
+      "version": 1,
+      "description": "Displays the business's weekly working days and opening hours schedule in a styled card.",
+      "allowedContexts": [
+        "page",
+        "section",
+        "footer"
+      ],
+      "props": {
+        "title": {
+          "type": "string",
+          "default": "",
+          "description": "Optional heading displayed above the working schedule."
+        },
+        "subtitle": {
+          "type": "string",
+          "default": "",
+          "description": "Optional supporting text or note below the heading."
+        },
+        "highlight_today": {
+          "type": "boolean",
+          "default": true,
+          "description": "Highlight today's row inside the weekly schedule."
+        }
+      }
+    },
+    {
+      "key": "roza_the_small_day_work",
+      "name": "Roza The Small Day Work",
+      "version": 1,
+      "description": "Displays a minimal compact 7-day working schedule with today's opening hours.",
+      "allowedContexts": [
+        "page",
+        "section",
+        "footer"
+      ],
+      "props": {
+        "title": {
+          "type": "string",
+          "default": "",
+          "description": "Optional heading displayed above the compact schedule."
+        },
+        "subtitle": {
+          "type": "string",
+          "default": "",
+          "description": "Optional short note shown below the heading."
+        },
+        "highlight_today": {
+          "type": "boolean",
+          "default": true,
+          "description": "Highlight today's pill and show today's hours summary."
         }
       }
     },

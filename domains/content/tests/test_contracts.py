@@ -37,6 +37,8 @@ class ContractFileInvariantTests(APITestCase):
                 "product_slider",
                 "promotional_product_slider",
                 "rich_text",
+                "roza_the_small_day_work",
+                "roza_working_day",
                 "small_banner",
                 "social_links",
             ],
