@@ -278,10 +278,10 @@ class VendorContentAPITests(APITestCase):
         self.assertEqual(own_response.data["data"]["content"]["components"], [])
         self.assertEqual(foreign_response.status_code, 404)
 
-    def test_preview_resolves_products_through_the_authoring_loaders(self):
-        # The vendor's own products are still `pending`, which the public
-        # storefront loader filters out. Previewing must resolve them the
-        # authoring way (as the edit screen does) or the slider renders empty.
+    def test_preview_leaves_product_ids_for_the_editor_to_hydrate(self):
+        # Product payloads are no longer inlined by any resolver, including
+        # preview: the editor hydrates saved ids through /vendor/products so
+        # pending products still have a name and thumbnail.
         pending = ProductStatus.objects.get(name="pending")
         draft_product = Product.objects.create(name="Draft product", status=pending)
         draft_product.categories.add(self.category)
@@ -306,9 +306,7 @@ class VendorContentAPITests(APITestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         components = response.data["data"]["content"]["components"]
-        items = components[0]["props"]["items"]
-        self.assertEqual([item["id"] for item in items], [draft_product.id])
-        self.assertEqual(items[0]["status_name"], "pending")
+        self.assertEqual(components[0]["props"]["items"], [draft_product.id])
 
     # ── pages ────────────────────────────────────────────────────────
 

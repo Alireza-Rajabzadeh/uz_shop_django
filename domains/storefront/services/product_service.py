@@ -81,17 +81,6 @@ class StorefrontProductService:
         from domains.content.services.landing_page_content_resolver import LandingPageContentResolver
         return LandingPageContentResolver().resolve(json_description)
 
-    def get_content_items(self, ids, *, include_unlisted=False):
-        if not ids:
-            return []
-
-        products = self._content_queryset().filter(
-            id__in=set(ids),
-            status__name__iexact="active",
-        )
-        items = self._content_items(products, include_unlisted=include_unlisted)
-        return [items[item_id] for item_id in ids if item_id in items]
-
     def _content_queryset(self):
         from domains.catalog.models import ProductFile
         media = ProductFile.objects.filter(

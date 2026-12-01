@@ -193,7 +193,7 @@ class ContentAdminAPITests(APITestCase):
         page.refresh_from_db()
         self.assertEqual(page.status, LandingPage.Status.DRAFT)
 
-    def test_retrieve_resolves_saved_products_regardless_of_product_status(self):
+    def test_retrieve_leaves_saved_product_ids_for_the_editor_to_hydrate(self):
         self.user.user_permissions.add(
             Permission.objects.get(content_type__app_label="content", codename="view_landingpage")
         )
@@ -222,16 +222,10 @@ class ContentAdminAPITests(APITestCase):
             response.data["data"]["draft_content"]["components"][0]["props"]["items"],
             [product.id],
         )
+        # Products stay ids: the panel hydrates them from its own catalog API.
         self.assertEqual(
             response.data["data"]["resolved_draft_content"]["components"][0]["props"]["items"],
-            [{
-                "id": product.id,
-                "name": "Hidden product",
-                "thumbnail_url": None,
-                "category_name": None,
-                "category_fa_name": None,
-                "status_name": "inactive-authoring-test",
-            }],
+            [product.id],
         )
 
     def test_selector_requires_content_permission_and_returns_paginated_options(self):

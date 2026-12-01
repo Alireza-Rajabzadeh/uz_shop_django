@@ -1,22 +1,23 @@
 from copy import deepcopy
 
 from domains.catalog.services.category_service import CategoryService
-from domains.catalog.services.product_service import ProductService
 
 from ..contracts import load_content_contracts
 
 
 class LandingPageContentResolver:
-    def __init__(self, loaders=None, *, include_unlisted=False):
-        if loaders is None:
-            from domains.storefront.services.product_service import (
-                StorefrontProductService,
-            )
+    """Resolves model references the panels cannot resolve themselves.
 
+    Products are deliberately absent: content sliders store product ids and
+    the panels resolve them through the storefront (`ids`) and vendor
+    (`/vendor/products?ids=`) APIs. Inlining product payloads here would
+    duplicate that pricing/availability logic and freeze it into the stored
+    document. Only categories are still resolved server-side.
+    """
+
+    def __init__(self, loaders=None):
+        if loaders is None:
             loaders = {
-                "products": lambda ids: StorefrontProductService().get_content_items(
-                    ids, include_unlisted=include_unlisted
-                ),
                 "categories": lambda ids: CategoryService().get_storefront_content_items(ids),
             }
         self.loaders = loaders
@@ -24,13 +25,12 @@ class LandingPageContentResolver:
     @classmethod
     def for_authoring(cls):
         return cls({
-            "products": lambda ids: ProductService().get_authoring_content_items(ids),
             "categories": lambda ids: CategoryService().get_authoring_content_items(ids),
         })
 
     @classmethod
     def for_preview(cls):
-        return cls(include_unlisted=True)
+        return cls()
 
     def resolve(self, content):
         resolved = deepcopy(content)
@@ -104,7 +104,10 @@ class LandingPageContentResolver:
         value_type = definition.get("type")
         if value_type == "model":
             resource = definition.get("data_source", {}).get("resource")
-            items = loaded.get(resource, {})
+            if resource not in loaded:
+                # A resource without a loader keeps its stored ids (products).
+                return value
+            items = loaded[resource]
             if definition.get("cardinality", "one") == "many":
                 return [items[item] for item in value if item in items]
             return items.get(value)
