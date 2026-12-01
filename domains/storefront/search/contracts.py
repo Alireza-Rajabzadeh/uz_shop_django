@@ -12,6 +12,7 @@ class FacetSelection:
 @dataclass(frozen=True)
 class ProductSearchCriteria:
     query: str = ""
+    product_ids: tuple[int, ...] = ()
     category_ids: tuple[int, ...] = ()
     brand_ids: tuple[int, ...] = ()
     detail_filters: tuple[FacetSelection, ...] = ()
@@ -25,6 +26,7 @@ class ProductSearchCriteria:
     page: int = 1
     page_size: int = 24
     include_facets: bool = True
+    include_unavailable: bool = False
 
 
 @dataclass(frozen=True)

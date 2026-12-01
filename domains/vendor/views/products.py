@@ -53,6 +53,18 @@ def _get_business_category_ids(vendor):
     return business, category_ids
 
 
+def _parse_product_ids(values):
+    ids = []
+    for value in values:
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            continue
+        if parsed > 0 and parsed not in ids:
+            ids.append(parsed)
+    return ids
+
+
 def _get_vendor_product(product_id, category_ids):
     return get_object_or_404(Product, id=product_id, categories__id__in=category_ids)
 
@@ -139,10 +151,12 @@ class VendorProductListView(APIView):
         status_id = request.query_params.get("status_id")
         search = request.query_params.get("search")
         ordering = request.query_params.get("ordering")
+        ids = _parse_product_ids(request.query_params.getlist("ids"))
 
         products = product_service.search_products(
             ordering=ordering,
             categories__id__in=category_ids,
+            **({"id__in": ids} if ids else {}),
             **({"name": name} if name else {}),
             **({"category_id": category_id} if category_id else {}),
             **({"brand_id": brand_id} if brand_id else {}),

@@ -64,7 +64,11 @@ class PostgresProductSearchBackend:
             page=criteria.page,
             page_size=criteria.page_size,
             results=[self._serialize_product(product) for product in products],
-            facets=self._build_facets(criteria) if criteria.include_facets else {},
+            facets=(
+                self._build_facets(criteria)
+                if criteria.include_facets and not criteria.include_unavailable
+                else {}
+            ),
         )
 
     def _public_products(self):
@@ -99,57 +103,55 @@ class PostgresProductSearchBackend:
 
     def _base_queryset(self, criteria):
         queryset = self._public_products()
-        if not criteria.query:
+        if not criteria.query or criteria.include_unavailable:
             queryset = queryset.annotate(search_rank=Value(0.0))
-            return self._annotate_price_fields(queryset, criteria.business_id).filter(
-                minimum_effective_price__isnull=False
+        else:
+            query_text = normalize_search_text(criteria.query)
+            vector = (
+                SearchVector("name", config="simple", weight="A")
+                + SearchVector("brand__name", config="simple", weight="A")
+                + SearchVector("primary_category_name", config="simple", weight="B")
+                + SearchVector("description", config="simple", weight="D")
             )
-
-        query_text = normalize_search_text(criteria.query)
-        vector = (
-            SearchVector("name", config="simple", weight="A")
-            + SearchVector("brand__name", config="simple", weight="A")
-            + SearchVector("primary_category_name", config="simple", weight="B")
-            + SearchVector("description", config="simple", weight="D")
-        )
-        search_query = SearchQuery(query_text, config="simple", search_type="websearch")
-        matching_details = ProductDetails.objects.filter(product_id=OuterRef("pk")).annotate(
-            normalized_detail_name=normalized_text_expression("detail__name"),
-            normalized_value=normalized_text_expression("value"),
-            normalized_extra_value=normalized_text_expression("extra_value"),
-        ).filter(
-            Q(normalized_detail_name__icontains=query_text)
-            | Q(normalized_value__icontains=query_text)
-            | Q(normalized_extra_value__icontains=query_text)
-        )
-        matching_variants = ProductVariantSelection.objects.filter(
-            variant__product_id=OuterRef("pk")
-        ).annotate(
-            normalized_attribute=normalized_text_expression("attribute__name"),
-            normalized_option=normalized_text_expression("option__name"),
-        ).filter(
-            Q(normalized_attribute__icontains=query_text)
-            | Q(normalized_option__icontains=query_text)
-        )
-        queryset = queryset.annotate(
-            normalized_name=normalized_text_expression("name"),
-            normalized_brand=normalized_text_expression("brand__name"),
-            normalized_category=normalized_text_expression("primary_category_name"),
-            search_rank=(
-                SearchRank(vector, search_query)
-                + TrigramSimilarity(normalized_text_expression("name"), query_text)
-            ),
-        ).filter(
-            Q(search_rank__gt=0.02)
-            | Q(normalized_name__icontains=query_text)
-            | Q(normalized_brand__icontains=query_text)
-            | Q(normalized_category__icontains=query_text)
-            | Exists(matching_details)
-            | Exists(matching_variants)
-        )
-        return self._annotate_price_fields(queryset, criteria.business_id).filter(
-            minimum_effective_price__isnull=False
-        )
+            search_query = SearchQuery(query_text, config="simple", search_type="websearch")
+            matching_details = ProductDetails.objects.filter(product_id=OuterRef("pk")).annotate(
+                normalized_detail_name=normalized_text_expression("detail__name"),
+                normalized_value=normalized_text_expression("value"),
+                normalized_extra_value=normalized_text_expression("extra_value"),
+            ).filter(
+                Q(normalized_detail_name__icontains=query_text)
+                | Q(normalized_value__icontains=query_text)
+                | Q(normalized_extra_value__icontains=query_text)
+            )
+            matching_variants = ProductVariantSelection.objects.filter(
+                variant__product_id=OuterRef("pk")
+            ).annotate(
+                normalized_attribute=normalized_text_expression("attribute__name"),
+                normalized_option=normalized_text_expression("option__name"),
+            ).filter(
+                Q(normalized_attribute__icontains=query_text)
+                | Q(normalized_option__icontains=query_text)
+            )
+            queryset = queryset.annotate(
+                normalized_name=normalized_text_expression("name"),
+                normalized_brand=normalized_text_expression("brand__name"),
+                normalized_category=normalized_text_expression("primary_category_name"),
+                search_rank=(
+                    SearchRank(vector, search_query)
+                    + TrigramSimilarity(normalized_text_expression("name"), query_text)
+                ),
+            ).filter(
+                Q(search_rank__gt=0.02)
+                | Q(normalized_name__icontains=query_text)
+                | Q(normalized_brand__icontains=query_text)
+                | Q(normalized_category__icontains=query_text)
+                | Exists(matching_details)
+                | Exists(matching_variants)
+            )
+        queryset = self._annotate_price_fields(queryset, criteria.business_id)
+        if criteria.include_unavailable:
+            return queryset
+        return queryset.filter(minimum_effective_price__isnull=False)
 
     @staticmethod
     def _effective_price_expression():
@@ -235,17 +237,27 @@ class PostgresProductSearchBackend:
 
     def _apply_filters(self, queryset, criteria, excluded=None):
         excluded = excluded or ""
-        if criteria.category_ids and excluded != "category":
+        if criteria.product_ids:
+            queryset = queryset.filter(id__in=criteria.product_ids)
+        if criteria.category_ids and excluded != "category" and not criteria.include_unavailable:
             queryset = queryset.filter(
                 categories__id__in=self._category_tree_ids(criteria.category_ids)
             ).distinct()
-        if criteria.brand_ids and excluded != "brand":
+        if criteria.brand_ids and excluded != "brand" and not criteria.include_unavailable:
             queryset = queryset.filter(brand_id__in=criteria.brand_ids)
-        if criteria.minimum_price is not None and excluded != "price":
+        if (
+            criteria.minimum_price is not None
+            and excluded != "price"
+            and not criteria.include_unavailable
+        ):
             queryset = queryset.filter(
                 minimum_effective_price__gte=criteria.minimum_price
             )
-        if criteria.maximum_price is not None and excluded != "price":
+        if (
+            criteria.maximum_price is not None
+            and excluded != "price"
+            and not criteria.include_unavailable
+        ):
             queryset = queryset.filter(
                 minimum_effective_price__lte=criteria.maximum_price
             )
@@ -270,7 +282,7 @@ class PostgresProductSearchBackend:
             )
             queryset = queryset.filter(Exists(matching))
 
-        if criteria.business_id is not None:
+        if criteria.business_id is not None and not criteria.include_unavailable:
             from domains.marketplace.models import BusinessOffer
 
             matching = BusinessOffer.objects.filter(
@@ -280,7 +292,20 @@ class PostgresProductSearchBackend:
                 is_active=True,
             )
             queryset = queryset.filter(Exists(matching))
-        if criteria.in_stock is not None and excluded != "availability":
+        if (
+            criteria.on_sale is not None
+            and excluded != "sale"
+            and not criteria.include_unavailable
+        ):
+            queryset = queryset.annotate(
+                _filter_on_sale=Exists(self._sale_variants(criteria.business_id))
+            )
+            queryset = queryset.filter(_filter_on_sale=criteria.on_sale)
+        if (
+            criteria.in_stock is not None
+            and excluded != "availability"
+            and not criteria.include_unavailable
+        ):
             queryset = queryset.annotate(
                 _filter_in_stock=Exists(self._available_offers(criteria.business_id))
             )

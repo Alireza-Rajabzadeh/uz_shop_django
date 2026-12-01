@@ -3,7 +3,13 @@ from decimal import Decimal
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from domains.business.models import BusinessProfile
+from domains.business.enums import BusinessStatusEnum, BusinessSubdomainEnum
+from domains.business.models import (
+    BusinessProfile,
+    BusinessStatus,
+    BusinessSubdomain,
+    BusinessSubdomainStatus,
+)
 from domains.catalog.models import (
     Brand,
     Category,
@@ -150,6 +156,29 @@ class StorefrontProductSearchTests(TestCase):
             business_name=name,
             display_name=name,
         )
+
+    def create_tenant(self, subdomain="shop"):
+        status, _ = BusinessStatus.objects.get_or_create(
+            id=BusinessStatusEnum.ACTIVE.value,
+            defaults={"name": "Active", "title": "Active"},
+        )
+        business, _ = BusinessProfile.objects.get_or_create(
+            business_name=subdomain,
+            defaults={"display_name": subdomain, "status": status},
+        )
+        if business.status_id != status.id:
+            business.status = status
+            business.save(update_fields=["status"])
+        subdomain_status, _ = BusinessSubdomainStatus.objects.get_or_create(
+            id=BusinessSubdomainEnum.ACTIVE.value,
+            defaults={"code": "active", "name": "Active", "title": "Active"},
+        )
+        BusinessSubdomain.objects.get_or_create(
+            business=business,
+            subdomain=subdomain,
+            defaults={"status": subdomain_status},
+        )
+        return business
 
     def create_stock(self, business, variant, available=10):
         country, _ = Country.objects.get_or_create(
@@ -801,3 +830,174 @@ class StorefrontProductSearchTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 404)
+
+    def test_ids_filter_returns_only_requested_products(self):
+        first = self.create_product("Ids First Phone", self.samsung)
+        second = self.create_product("Ids Second Phone", self.xiaomi)
+        self.create_variant(first, "blue", "100.00", [self.blue])
+        self.create_variant(second, "black", "90.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products", {"ids": [first.id]}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        ids = [item["id"] for item in response.data["data"]["results"]]
+        self.assertEqual(ids, [first.id])
+        self.assertEqual(response.data["data"]["count"], 1)
+
+    def test_ids_filter_drops_products_without_offers_by_default(self):
+        sold = self.create_product("Ids Sold Phone", self.samsung)
+        unsold = self.create_product("Ids Unsold Phone", self.xiaomi)
+        self.create_variant(sold, "blue", "100.00", [self.blue])
+
+        response = self.client.get(
+            "/api/storefront/products", {"ids": [sold.id, unsold.id]}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        ids = [item["id"] for item in response.data["data"]["results"]]
+        self.assertEqual(ids, [sold.id])
+
+    def test_include_unavailable_returns_offerless_products_as_unavailable(self):
+        sold = self.create_product("Unavailable Sold Phone", self.samsung)
+        unsold = self.create_product("Unavailable Unsold Phone", self.xiaomi)
+        self.create_variant(sold, "blue", "100.00", [self.blue])
+
+        response = self.client.get(
+            "/api/storefront/products",
+            {
+                "ids": [unsold.id, sold.id],
+                "include_unavailable": "true",
+                "include_facets": "false",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data["data"]
+        by_id = {item["id"]: item for item in data["results"]}
+        self.assertEqual(set(by_id), {sold.id, unsold.id})
+
+        unsold_item = by_id[unsold.id]
+        self.assertEqual(unsold_item["name"], "Unavailable Unsold Phone")
+        self.assertFalse(unsold_item["availability"]["in_stock"])
+        self.assertIsNone(unsold_item["pricing"]["minimum_price"])
+        self.assertIsNone(unsold_item["pricing"]["minimum_effective_price"])
+        self.assertEqual(unsold_item["offers"]["seller_count"], 0)
+        self.assertEqual(unsold_item["offers"]["in_stock_seller_count"], 0)
+        self.assertEqual(by_id[sold.id]["pricing"]["minimum_price"], "100.00")
+        self.assertEqual(data["facets"], {})
+
+    def test_include_unavailable_requires_ids(self):
+        response = self.client.get(
+            "/api/storefront/products", {"include_unavailable": "true"}
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("include_unavailable", response.data["errors"])
+
+    def test_include_unavailable_keeps_tenant_scope_on_availability(self):
+        tenant = self.create_tenant("slider-shop")
+        outsider = self.create_second_business("Outsider Seller")
+        product = self.create_product("Tenant Scoped Phone", self.samsung)
+        variant = self.create_variant(product, "blue", "100.00", [self.blue])
+        BusinessOffer.objects.create(
+            business=outsider, variant=variant, price=Decimal("80.00")
+        )
+
+        default_response = self.client.get(
+            "/api/storefront/products",
+            {"ids": [product.id]},
+            HTTP_X_TENANT_SUBDOMAIN="slider-shop",
+        )
+        unavailable_response = self.client.get(
+            "/api/storefront/products",
+            {"ids": [product.id], "include_unavailable": "true"},
+            HTTP_X_TENANT_SUBDOMAIN="slider-shop",
+        )
+
+        self.assertEqual(default_response.status_code, 200, default_response.data)
+        self.assertEqual(default_response.data["data"]["results"], [])
+
+        self.assertEqual(
+            unavailable_response.status_code, 200, unavailable_response.data
+        )
+        item = unavailable_response.data["data"]["results"][0]
+        self.assertEqual(item["id"], product.id)
+        self.assertFalse(item["availability"]["in_stock"])
+        # Another seller's offer is not visible to this tenant.
+        self.assertIsNone(item["pricing"]["minimum_price"])
+        self.assertEqual(item["offers"]["seller_count"], 0)
+
+        BusinessOffer.objects.create(
+            business=tenant, variant=variant, price=Decimal("95.00")
+        )
+        self.create_stock(tenant, variant)
+
+        scoped_response = self.client.get(
+            "/api/storefront/products",
+            {"ids": [product.id], "include_unavailable": "true"},
+            HTTP_X_TENANT_SUBDOMAIN="slider-shop",
+        )
+        scoped_item = scoped_response.data["data"]["results"][0]
+        self.assertTrue(scoped_item["availability"]["in_stock"])
+        self.assertEqual(scoped_item["pricing"]["minimum_price"], "95.00")
+        self.assertEqual(scoped_item["offers"]["seller_count"], 1)
+
+    def test_include_facets_false_returns_empty_facets(self):
+        product = self.create_product("No Facets Phone", self.samsung)
+        self.create_variant(product, "blue", "100.00", [self.blue])
+
+        with_facets = self.client.get("/api/storefront/products", {"q": "no facets"})
+        without_facets = self.client.get(
+            "/api/storefront/products", {"q": "no facets", "include_facets": "false"}
+        )
+
+        self.assertEqual(with_facets.status_code, 200, with_facets.data)
+        self.assertEqual(without_facets.status_code, 200, without_facets.data)
+        self.assertNotEqual(with_facets.data["data"]["facets"], {})
+        self.assertEqual(without_facets.data["data"]["facets"], {})
+
+    def test_on_sale_filter_returns_only_discounted_products(self):
+        discounted = self.create_product("On Sale Phone", self.samsung)
+        regular = self.create_product("Regular Price Phone", self.xiaomi)
+        self.create_variant(
+            discounted,
+            "blue",
+            "100.00",
+            [self.blue],
+            discount_type="percentage",
+            discount_value="10.00",
+        )
+        self.create_variant(regular, "black", "90.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products", {"q": "phone", "on_sale": "true"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        ids = [item["id"] for item in response.data["data"]["results"]]
+        self.assertEqual(ids, [discounted.id])
+
+    def test_include_unavailable_ignores_listing_filters(self):
+        sold = self.create_product("Stale Filter Sold", self.samsung)
+        unsold = self.create_product("Stale Filter Unsold", self.xiaomi)
+        self.create_variant(sold, "blue", "100.00", [self.blue])
+
+        response = self.client.get(
+            "/api/storefront/products",
+            {
+                "ids": [sold.id, unsold.id],
+                "include_unavailable": "true",
+                "q": "no product matches this text",
+                "brand": self.samsung.id,
+                "category": self.category.id,
+                "in_stock": "true",
+                "on_sale": "true",
+                "price_min": "999",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        ids = {item["id"] for item in response.data["data"]["results"]}
+        self.assertEqual(ids, {sold.id, unsold.id})

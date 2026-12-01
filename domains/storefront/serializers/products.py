@@ -27,8 +27,23 @@ class FacetSelectionSerializer(serializers.Serializer):
 
 
 class StorefrontProductSearchQuerySerializer(serializers.Serializer):
+    """Query surface of ``GET /storefront/products``.
+
+    ``include_unavailable`` returns the requested ``ids`` even when the current
+    tenant has no active offer for them, so a caller can render an "unavailable"
+    card instead of silently dropping the product. It requires ``ids`` and, in
+    that mode, ``in_stock``/``on_sale``/``price_min``/``price_max`` listing
+    filters are ignored; ``business`` only narrows (and prices) the offers.
+    """
+
     q = serializers.CharField(
         required=False, allow_blank=True, max_length=200, trim_whitespace=True
+    )
+    ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+        max_length=100,
     )
     category_ids = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
@@ -57,6 +72,7 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
         min_value=1, max_value=100, required=False, default=24
     )
     include_facets = serializers.BooleanField(required=False, default=True)
+    include_unavailable = serializers.BooleanField(required=False, default=False)
 
     @classmethod
     def from_query_params(cls, query_params):
@@ -71,12 +87,14 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
             "page",
             "page_size",
             "include_facets",
+            "include_unavailable",
         )
         payload = {
             field: query_params.get(field)
             for field in scalar_fields
             if field in query_params
         }
+        payload["ids"] = query_params.getlist("ids")
         payload["category_ids"] = query_params.getlist("category")
         payload["brand_ids"] = query_params.getlist("brand")
         detail_filters = []
@@ -101,6 +119,11 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
                 raise serializers.ValidationError({
                     "price_max": "Maximum price must not be below minimum price."
                 })
+        attrs["ids"] = list(dict.fromkeys(attrs.get("ids") or []))
+        if attrs.get("include_unavailable") and not attrs["ids"]:
+            raise serializers.ValidationError({
+                "include_unavailable": "Select products with `ids` to include unavailable ones."
+            })
         attrs["category_ids"] = self._resolve_ids(
             Category, attrs["category_ids"], "category"
         )
@@ -172,6 +195,7 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
             business_id = getattr(business, "id", business)
         return ProductSearchCriteria(
             query=data.get("q", ""),
+            product_ids=tuple(data["ids"]),
             category_ids=tuple(dict.fromkeys(data["category_ids"])),
             brand_ids=tuple(dict.fromkeys(data["brand_ids"])),
             detail_filters=tuple(
@@ -191,6 +215,7 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
             page=data["page"],
             page_size=data["page_size"],
             include_facets=data["include_facets"],
+            include_unavailable=data["include_unavailable"],
         )
 
 
