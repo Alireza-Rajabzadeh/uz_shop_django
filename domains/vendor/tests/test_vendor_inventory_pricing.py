@@ -120,7 +120,7 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200)
-        rows = response.data["data"]
+        rows = response.data["data"]["results"]
         self.assertEqual(len(rows), 1)
 
         row = rows[0]
@@ -137,7 +137,7 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200)
-        row = response.data["data"][0]
+        row = response.data["data"]["results"][0]
         self.assertIsNone(row["price"])
         self.assertIsNone(row["discounted_price"])
 
@@ -176,7 +176,7 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200)
-        row = response.data["data"][0]
+        row = response.data["data"]["results"][0]
         self.assertIsNotNone(row["image"])
         self.assertTrue(row["image"].startswith("/test-media/"))
 
@@ -201,7 +201,10 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual([row["id"] for row in response.data["data"]], [self.variant.id])
+        self.assertEqual(
+            [row["id"] for row in response.data["data"]["results"]],
+            [self.variant.id],
+        )
         self.assertNotEqual(unstocked.id, self.variant.id)
 
     def test_inventory_overview_ignores_unowned_default_warehouse(self):
@@ -229,7 +232,7 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(len(response.data["data"]), 1)
+        self.assertEqual(len(response.data["data"]["results"]), 1)
 
     def test_inventory_overview_tolerates_missing_default_warehouse(self):
         """A business with no warehouse reads as empty, not as a 400.
@@ -245,7 +248,44 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["data"], [])
+        self.assertEqual(response.data["data"]["results"], [])
+
+    def test_inventory_overview_paginates_and_summarizes_whole_set(self):
+        """The overview pages rows while summary totals span every page."""
+        self._stock()
+        second = ProductVariants.objects.create(
+            product=self.product,
+            status=self.variant_status,
+            sku="OVW-SKU-2",
+            combination_key="WHT-128",
+        )
+        self._stock(variant=second)
+
+        first_request = self.factory.get(
+            "/vendor/inventory/overview", {"page": 1, "page_size": 1}
+        )
+        force_authenticate(first_request, user=self.vendor)
+        first = VendorInventoryOverviewView.as_view()(first_request).data["data"]
+
+        second_request = self.factory.get(
+            "/vendor/inventory/overview", {"page": 2, "page_size": 1}
+        )
+        force_authenticate(second_request, user=self.vendor)
+        second_page = VendorInventoryOverviewView.as_view()(second_request).data["data"]
+
+        self.assertEqual(first["count"], 2)
+        self.assertEqual(len(first["results"]), 1)
+        self.assertIsNotNone(first["next"])
+        self.assertIsNone(first["previous"])
+
+        self.assertEqual(len(second_page["results"]), 1)
+        self.assertIsNone(second_page["next"])
+        self.assertIsNotNone(second_page["previous"])
+
+        # Totals describe the filtered set, not the current page.
+        self.assertEqual(first["summary"]["total_stock"], 20)
+        self.assertEqual(first["summary"]["out_of_stock"], 0)
+        self.assertEqual(second_page["summary"], first["summary"])
 
     def test_variant_patch_persists_min_stock(self):
         """PATCH /vendor/variants/:id stores the submitted min_stock threshold."""
@@ -522,7 +562,7 @@ class VendorInventoryPricingTests(TestCase):
         response = VendorInventoryOverviewView.as_view()(request)
 
         self.assertEqual(response.status_code, 200)
-        row = response.data["data"][0]
+        row = response.data["data"]["results"][0]
         self.assertEqual(row["title"], "قرمز")
         self.assertEqual(row["variant_title"], "قرمز")
         self.assertEqual(len(row["selections"]), 1)

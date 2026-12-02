@@ -412,7 +412,19 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
     def get(self, request):
         business = self._get_business(request)
         if not business:
-            return api_response(data=[])
+            return api_response(
+                data={
+                    "count": 0,
+                    "next": None,
+                    "previous": None,
+                    "results": [],
+                    "summary": {
+                        "total_stock": 0,
+                        "low_stock": 0,
+                        "out_of_stock": 0,
+                    },
+                }
+            )
 
         search = request.query_params.get("search", "").strip()
         strategy = request.query_params.get("strategy", "").strip().lower()
@@ -507,7 +519,31 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
                 "discounted_price": str(discounted) if discounted else None,
             })
 
-        return api_response(data=result)
+        # The summary is computed across the whole filtered set, so the panel's
+        # headline cards stay correct while the table shows one page at a time.
+        summary = {
+            "total_stock": sum(item["total_stock"] for item in result),
+            "low_stock": sum(
+                1
+                for item in result
+                if item["total_stock"] > 0 and item["available_stock"] <= 5
+            ),
+            "out_of_stock": sum(1 for item in result if item["total_stock"] == 0),
+        }
+
+        paginator = PageNumberPagination()
+        paginator.page_size_query_param = "page_size"
+        paginator.max_page_size = 100
+        page = paginator.paginate_queryset(result, request, view=self)
+        return api_response(
+            data={
+                "count": paginator.page.paginator.count,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
+                "results": page,
+                "summary": summary,
+            }
+        )
 
 
 class VendorSupplyOverviewView(VendorInventoryAPIView):
