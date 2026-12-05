@@ -9,8 +9,20 @@ from domains.business.models import BusinessProfile
 
 
 class ClosedSerializer(serializers.Serializer):
+    """Serializer that rejects fields it does not declare.
+
+    The panels attach the caller's ``business_id`` to every request in vendor
+    mode. Endpoints that resolve the business from the authenticated vendor
+    (the whole vendor API) have no use for it, so an *undeclared*
+    ``business_id`` is ignored rather than rejected. A serializer that
+    actually consumes the field declares it, and then it is validated like any
+    other field.
+    """
+
+    IGNORED_CONTEXT_FIELDS = frozenset({"business_id"})
+
     def to_internal_value(self, data):
-        unknown = set(data) - set(self.fields)
+        unknown = set(data) - set(self.fields) - self.IGNORED_CONTEXT_FIELDS
         if unknown:
             raise serializers.ValidationError({key: ["This field is not allowed."] for key in unknown})
         return super().to_internal_value(data)

@@ -451,6 +451,23 @@ class VendorInventoryPricingTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def test_pricing_overview_ignores_injected_business_id(self):
+        """The panel appends business_id to every query; the read must accept it."""
+        response = self._get_pricing({"business_id": self.business.id})
+
+        self.assertEqual(response.status_code, 200, response.data)
+
+    def test_pricing_patch_ignores_injected_business_id(self):
+        """The panel appends business_id to JSON bodies too; the write must accept it."""
+        response = self._patch_pricing({
+            "expected_profit_percentage": "25",
+            "business_id": self.business.id,
+        })
+
+        self.assertEqual(response.status_code, 200, response.data)
+        offer = BusinessOffer.objects.get(variant=self.variant)
+        self.assertEqual(offer.expected_profit_percentage, Decimal("25.00"))
+
     def test_variant_patch_price_creates_draft_offer_and_stores_strategy(self):
         """Applying a price persists price + strategy together, still unlisted."""
         request = self.factory.patch(
