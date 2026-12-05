@@ -45,12 +45,38 @@ inventory_service = InventoryService()
 vendor_product_service = VendorProductService()
 
 
+def _category_subtree_ids(category_ids):
+    """Every category in the subtrees rooted at ``category_ids``.
+
+    A business registers root categories, but products are filed under any
+    descendant. Expanding the roots once keeps product scoping, submission
+    authorization, and the filter picker on the same set.
+    """
+    roots = {category_id for category_id in category_ids if category_id}
+    if not roots:
+        return []
+
+    children = {}
+    for category_id, parent_id in Category.objects.values_list("id", "parent_id"):
+        children.setdefault(parent_id, []).append(category_id)
+
+    expanded = set()
+    stack = list(roots)
+    while stack:
+        current = stack.pop()
+        if current in expanded:
+            continue
+        expanded.add(current)
+        stack.extend(children.get(current, ()))
+    return list(expanded)
+
+
 def _get_business_category_ids(vendor):
     business = BusinessProfile.objects.filter(vendor=vendor).first()
     if not business:
         return None, []
-    category_ids = list(business.categories.values_list("category_id", flat=True))
-    return business, category_ids
+    root_ids = business.categories.values_list("category_id", flat=True)
+    return business, _category_subtree_ids(root_ids)
 
 
 def _parse_product_ids(values):
@@ -105,11 +131,35 @@ class VendorProductFilterOptionsView(APIView):
         if not business:
             return api_response(data={"categories": [], "brands": [], "statuses": []})
 
-        categories = list(
+        category_rows = list(
             Category.objects.filter(id__in=category_ids)
+            .select_related("parent")
             .order_by("name")
-            .values("id", "name", "fa_name", "slug")
         )
+        categories_by_id = {category.id: category for category in category_rows}
+
+        def category_path(category):
+            names = []
+            seen = set()
+            node = category
+            while node is not None and node.id not in seen:
+                seen.add(node.id)
+                names.append(node.fa_name or node.name)
+                node = categories_by_id.get(node.parent_id)
+            return " / ".join(reversed(names))
+
+        categories = [
+            {
+                "id": category.id,
+                "name": category.name,
+                "fa_name": category.fa_name,
+                "slug": category.slug,
+                # The picker renders this so a child is distinguishable from a
+                # same-named category under another parent.
+                "path": category_path(category),
+            }
+            for category in category_rows
+        ]
 
         brand_ids = (
             Product.objects.filter(categories__id__in=category_ids)
@@ -153,12 +203,23 @@ class VendorProductListView(APIView):
         ordering = request.query_params.get("ordering")
         ids = _parse_product_ids(request.query_params.getlist("ids"))
 
+        # A selected parent must include the products filed under its
+        # descendants; a selected child narrows to that child. Intersecting
+        # with the business subtree keeps another seller's category out.
+        scope_ids = set(category_ids)
+        if category_id:
+            parsed_ids = _parse_product_ids([category_id])
+            if not parsed_ids:
+                return api_response(data={"count": 0, "next": None, "previous": None, "results": []})
+            scope_ids &= set(_category_subtree_ids(parsed_ids))
+            if not scope_ids:
+                return api_response(data={"count": 0, "next": None, "previous": None, "results": []})
+
         products = product_service.search_products(
             ordering=ordering,
-            categories__id__in=category_ids,
+            categories__id__in=list(scope_ids),
             **({"id__in": ids} if ids else {}),
             **({"name": name} if name else {}),
-            **({"category_id": category_id} if category_id else {}),
             **({"brand_id": brand_id} if brand_id else {}),
             **({"status_id": status_id} if status_id else {}),
             **({"search": search} if search else {}),
