@@ -42,7 +42,10 @@ from domains.marketplace.services import MarketplacePricingService
 from domains.packages.exceptions import require_capacity
 from domains.vendor.auth import VendorJWTAuthentication
 from domains.vendor.services.vendor_product_service import VendorProductService
-from domains.vendor.views.products import _get_business_category_ids
+from domains.vendor.views.products import (
+    _category_subtree_ids,
+    _get_business_category_ids,
+)
 
 
 
@@ -428,17 +431,32 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
 
         search = request.query_params.get("search", "").strip()
         strategy = request.query_params.get("strategy", "").strip().lower()
+        product_name = request.query_params.get("product_name", "").strip()
+        sku = request.query_params.get("sku", "").strip()
+        stock_state = request.query_params.get("stock_state", "").strip().lower()
+        availability = request.query_params.get("availability", "").strip().lower()
+        has_reserved = request.query_params.get("has_reserved", "").strip().lower()
 
         inventory_service = InventoryService()
         variant_service = VariantService()
 
+        # A business registers root categories while its variants hang off
+        # products filed under any descendant, so the inventory scope is the
+        # whole subtree — the same scope the product list uses.
+        category_ids = _category_subtree_ids(
+            business.categories.values_list("category_id", flat=True)
+        )
         variants = inventory_service.search_variants(
             business=business,
             search=search or None,
             category=None,
         ).filter(
-            product__categories__id__in=business.categories.values_list("category_id", flat=True)
+            product__categories__id__in=category_ids
         ).distinct()
+        if product_name:
+            variants = variants.filter(product__name__icontains=product_name)
+        if sku:
+            variants = variants.filter(sku__icontains=sku)
         if strategy in {"normal", "serialized"}:
             variants = [
                 variant for variant in variants
@@ -482,6 +500,30 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
                     except Exception:
                         product_images[pf.product_id] = None
 
+        def stock_filters_match(row):
+            # The badge thresholds are the contract: nothing left at all is out,
+            # and five or fewer available units is low. The filters must select
+            # exactly the rows the same badge labels, or a filtered list
+            # contradicts the status shown on it.
+            total = row["total_stock"]
+            available = row["available_stock"]
+            reserved = max(row["sellable_stock"] - available, 0)
+            if stock_state == "out_of_stock" and total != 0:
+                return False
+            if stock_state == "low_stock" and not (total > 0 and available <= 5):
+                return False
+            if stock_state == "in_stock" and not (total > 0 and available > 5):
+                return False
+            if availability == "available" and available <= 0:
+                return False
+            if availability == "unavailable" and available > 0:
+                return False
+            if has_reserved == "true" and reserved <= 0:
+                return False
+            if has_reserved == "false" and reserved > 0:
+                return False
+            return True
+
         result = []
         for v in variants:
             overview = inventory_service.serialize_variant_overview(v, default_warehouse, business=business)
@@ -501,7 +543,7 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
             variant_title = " / ".join(
                 filter(None, [s["option_name"] for s in selections])
             )
-            result.append({
+            row = {
                 "id": v.id,
                 "sku": v.sku,
                 "title": variant_title or v.sku,
@@ -517,7 +559,9 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
                 "strategy": overview["strategy"]["code"],
                 "price": str(offer.price) if offer else None,
                 "discounted_price": str(discounted) if discounted else None,
-            })
+            }
+            if stock_filters_match(row):
+                result.append(row)
 
         # The summary is computed across the whole filtered set, so the panel's
         # headline cards stay correct while the table shows one page at a time.

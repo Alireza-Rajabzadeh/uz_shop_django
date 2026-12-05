@@ -91,7 +91,7 @@ class VendorInventoryPricingTests(TestCase):
             combination_key="BLK-128",
         )
 
-    def _stock(self, *, variant=None, quantity=10, sellable=10):
+    def _stock(self, *, variant=None, quantity=10, sellable=10, reserved=0):
         """An Inventory row, which is what puts a variant in a scope's list."""
         return Inventory.objects.create(
             business=self.business,
@@ -100,7 +100,7 @@ class VendorInventoryPricingTests(TestCase):
             inventory_type_id=1,
             quantity=quantity,
             sellable=sellable,
-            reserved=0,
+            reserved=reserved,
             min_stock=0,
         )
 
@@ -249,6 +249,121 @@ class VendorInventoryPricingTests(TestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["data"]["results"], [])
+
+    def _variant(self, sku, product=None):
+        return ProductVariants.objects.create(
+            product=product or self.product,
+            status=self.variant_status,
+            sku=sku,
+            combination_key=f"KEY-{sku}",
+        )
+
+    def _overview(self, **params):
+        request = self.factory.get("/vendor/inventory/overview", params)
+        force_authenticate(request, user=self.vendor)
+        response = VendorInventoryOverviewView.as_view()(request)
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data["data"]
+
+    def test_inventory_overview_filters_by_product_name(self):
+        self._stock()
+        other_product = Product.objects.create(
+            name="Second Overview Product", status=self.product.status
+        )
+        other_product.categories.add(self.category)
+        other = self._variant("OVW-SKU-2", product=other_product)
+        self._stock(variant=other)
+
+        data = self._overview(product_name="second overview")
+
+        self.assertEqual([row["id"] for row in data["results"]], [other.id])
+
+    def test_inventory_overview_filters_by_sku(self):
+        self._stock()
+
+        data = self._overview(sku="skU-1")
+
+        self.assertEqual([row["id"] for row in data["results"]], [self.variant.id])
+
+    def test_inventory_overview_filters_by_stock_state(self):
+        in_stock = self.variant
+        self._stock()
+        low = self._variant("OVW-SKU-LOW")
+        self._stock(variant=low, quantity=3, sellable=3)
+        out = self._variant("OVW-SKU-OUT")
+        self._stock(variant=out, quantity=0, sellable=0)
+
+        self.assertEqual(
+            [row["id"] for row in self._overview(stock_state="in_stock")["results"]],
+            [in_stock.id],
+        )
+        self.assertEqual(
+            [row["id"] for row in self._overview(stock_state="low_stock")["results"]],
+            [low.id],
+        )
+        self.assertEqual(
+            [row["id"] for row in self._overview(stock_state="out_of_stock")["results"]],
+            [out.id],
+        )
+
+    def test_inventory_overview_filters_by_availability(self):
+        self._stock()
+        unavailable = self._variant("OVW-SKU-RESERVED")
+        self._stock(
+            variant=unavailable, quantity=10, sellable=10, reserved=10
+        )
+
+        self.assertEqual(
+            [row["id"] for row in self._overview(availability="available")["results"]],
+            [self.variant.id],
+        )
+        self.assertEqual(
+            [row["id"] for row in self._overview(availability="unavailable")["results"]],
+            [unavailable.id],
+        )
+
+    def test_inventory_overview_filters_by_reservation(self):
+        self._stock()
+        reserved = self._variant("OVW-SKU-RESERVED")
+        self._stock(variant=reserved, quantity=10, sellable=10, reserved=4)
+
+        self.assertEqual(
+            [row["id"] for row in self._overview(has_reserved="true")["results"]],
+            [reserved.id],
+        )
+        self.assertEqual(
+            [row["id"] for row in self._overview(has_reserved="false")["results"]],
+            [self.variant.id],
+        )
+
+    def test_inventory_overview_summary_counts_the_filtered_set(self):
+        self._stock()
+        out = self._variant("OVW-SKU-OUT")
+        self._stock(variant=out, quantity=0, sellable=0)
+
+        data = self._overview(stock_state="out_of_stock")
+
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["summary"]["total_stock"], 0)
+        self.assertEqual(data["summary"]["out_of_stock"], 1)
+        self.assertEqual(data["summary"]["low_stock"], 0)
+
+    def test_inventory_overview_includes_child_category_products(self):
+        child = Category.objects.create(
+            name="Overview Child Phones",
+            parent=self.category,
+            status=self.category.status,
+        )
+        child_product = Product.objects.create(
+            name="Overview Child Product", status=self.product.status
+        )
+        child_product.categories.add(child)
+        child_variant = self._variant("OVW-SKU-CHILD", product=child_product)
+        self._stock(variant=child_variant)
+
+        data = self._overview()
+
+        self.assertIn(child_variant.id, [row["id"] for row in data["results"]])
 
     def test_inventory_overview_paginates_and_summarizes_whole_set(self):
         """The overview pages rows while summary totals span every page."""
