@@ -737,6 +737,48 @@ class StorefrontProductSearchTests(TestCase):
             "100.00",
         )
 
+    def test_business_id_filter_matches_the_business_alias(self):
+        product = self.create_product("Scoped Alias Phone", self.samsung)
+        variant = self.create_variant(product, "blue", "100.00", [self.blue])
+        second = self.create_second_business()
+        BusinessOffer.objects.create(
+            business=second,
+            variant=variant,
+            price=Decimal("80.00"),
+        )
+
+        by_alias = self.client.get(
+            "/api/storefront/products",
+            {"q": "scoped alias", "business": second.id},
+        )
+        by_id = self.client.get(
+            "/api/storefront/products",
+            {"q": "scoped alias", "business_id": second.id},
+        )
+
+        self.assertEqual(by_alias.status_code, 200, by_alias.data)
+        self.assertEqual(by_id.status_code, 200, by_id.data)
+        self.assertEqual(
+            [row["id"] for row in by_id.data["data"]["results"]],
+            [row["id"] for row in by_alias.data["data"]["results"]],
+        )
+        self.assertEqual(
+            by_id.data["data"]["results"][0]["pricing"]["minimum_price"],
+            "80.00",
+        )
+        self.assertEqual(
+            by_id.data["data"]["results"][0]["offers"]["seller_count"], 1
+        )
+
+    def test_unknown_business_id_is_rejected(self):
+        response = self.client.get(
+            "/api/storefront/products",
+            {"business_id": 999999},
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("business_id", response.data["errors"])
+
     def test_in_stock_offer_wins_over_a_cheaper_out_of_stock_offer(self):
         product = self.create_product("In Stock Seller Phone", self.samsung)
         variant = self.create_variant(product, "blue", "100.00", [self.blue])

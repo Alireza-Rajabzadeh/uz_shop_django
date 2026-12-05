@@ -33,7 +33,8 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
     tenant has no active offer for them, so a caller can render an "unavailable"
     card instead of silently dropping the product. It requires ``ids`` and, in
     that mode, ``in_stock``/``on_sale``/``price_min``/``price_max`` listing
-    filters are ignored; ``business`` only narrows (and prices) the offers.
+    filters are ignored; ``business_id`` (or its legacy alias ``business``)
+    only narrows (and prices) the offers.
     """
 
     q = serializers.CharField(
@@ -53,6 +54,10 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
     )
     detail_filters = FacetSelectionSerializer(many=True, required=False, default=list)
     variant_filters = FacetSelectionSerializer(many=True, required=False, default=list)
+    # `business_id` is the canonical scoping parameter (matching
+    # BusinessAwareSerializer and the vendor panel's automatic injection).
+    # `business` is kept as a backward-compatible alias for existing callers.
+    business_id = serializers.IntegerField(min_value=1, required=False)
     business = serializers.IntegerField(min_value=1, required=False)
     price_min = serializers.DecimalField(
         max_digits=15, decimal_places=2, min_value=0, required=False
@@ -79,6 +84,7 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
         scalar_fields = (
             "q",
             "business",
+            "business_id",
             "price_min",
             "price_max",
             "in_stock",
@@ -128,13 +134,18 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
             Category, attrs["category_ids"], "category"
         )
         attrs["brand_ids"] = self._resolve_ids(Brand, attrs["brand_ids"], "brand")
-        business_id = attrs.get("business")
+        # `business_id` wins over the legacy `business` alias so the stored
+        # seller scope injected by the panel cannot be overridden by a caller.
+        business_id = attrs.get("business_id")
+        if business_id is None:
+            business_id = attrs.get("business")
         if business_id is not None and not BusinessProfile.objects.filter(
             id=business_id
         ).exists():
             raise serializers.ValidationError({
-                "business": "Selected seller does not exist."
+                "business_id": "Selected seller does not exist."
             })
+        attrs["business_id"] = business_id
         self._validate_facet_options(attrs["detail_filters"], detail=True)
         self._validate_facet_options(attrs["variant_filters"], detail=False)
         return attrs
@@ -190,7 +201,9 @@ class StorefrontProductSearchQuerySerializer(serializers.Serializer):
 
     def to_criteria(self, business=None):
         data = self.validated_data
-        business_id = data.get("business")
+        business_id = data.get("business_id")
+        if business_id is None:
+            business_id = data.get("business")
         if business_id is None and business is not None:
             business_id = getattr(business, "id", business)
         return ProductSearchCriteria(
