@@ -665,6 +665,15 @@ class VendorProductVariantDetailView(APIView):
             "product": {
                 "id": variant.product_id,
                 "name": variant.product.name,
+                # The catalog gate the storefront actually applies. A variant
+                # can be active (and even listed) while its product is pending
+                # admin review, so the panel has to show this too.
+                "status": variant.product.status_id,
+                "status_name": (
+                    variant.product.status.name
+                    if variant.product.status_id
+                    else None
+                ),
                 "category_name": variant.product.categories.first().name if variant.product.categories.exists() else None,
                 "category_fa_name": variant.product.categories.first().fa_name if variant.product.categories.exists() else None,
             },

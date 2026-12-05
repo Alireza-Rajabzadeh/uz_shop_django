@@ -276,6 +276,25 @@ class VendorProductServiceTests(TestCase):
         self.assertTrue(detail["can_change_inventory_type"])
         self.assertIsNone(detail["pricing"])
 
+    def test_detail_reports_parent_product_status(self):
+        """The storefront gate is the product, not the variant.
+
+        A variant and its offer can read active while the product is back in
+        review, so the detail must expose the product status the storefront
+        actually filters on.
+        """
+        _, variant = self._make_vendor_variant()
+        detail = self._variant_detail(variant)
+        self.assertEqual(detail["product"]["status"], self.active_status.id)
+        self.assertEqual(detail["product"]["status_name"], "active")
+
+        variant.product.status = self.pending_status
+        variant.product.save(update_fields=["status"])
+
+        detail = self._variant_detail(variant)
+        self.assertEqual(detail["product"]["status"], self.pending_status.id)
+        self.assertEqual(detail["product"]["status_name"], "pending")
+
     def test_find_similar_products_empty_name(self):
         Product.objects.create(name="Samsung Galaxy", status=self.active_status)
         results = VendorProductService.find_similar_products("")
