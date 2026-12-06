@@ -452,7 +452,12 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
             category=None,
         ).filter(
             product__categories__id__in=category_ids
-        ).distinct()
+        ).distinct().select_related(
+            # Both statuses drive the storefront eligibility reported below,
+            # so they ride along instead of costing a query per row.
+            "product__status",
+            "status",
+        )
         if product_name:
             variants = variants.filter(product__name__icontains=product_name)
         if sku:
@@ -543,6 +548,29 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
             variant_title = " / ".join(
                 filter(None, [s["option_name"] for s in selections])
             )
+            product_status = (
+                v.product.status.name if v.product.status_id else None
+            )
+            variant_status = v.status.name if v.status_id else None
+            if offer is None:
+                offer_status = "none"
+            else:
+                offer_status = "active" if offer.is_active else "inactive"
+
+            # The storefront gates a variant on three things: an active product,
+            # an active variant, and an active offer from this business. Report
+            # the blockers as codes so the panel can translate them and say why
+            # a row will not appear, instead of only showing three raw statuses.
+            storefront_blockers = []
+            if (product_status or "").lower() != "active":
+                storefront_blockers.append("product_not_active")
+            if (variant_status or "").lower() != "active":
+                storefront_blockers.append("variant_not_active")
+            if offer is None:
+                storefront_blockers.append("offer_missing")
+            elif not offer.is_active:
+                storefront_blockers.append("offer_inactive")
+
             row = {
                 "id": v.id,
                 "sku": v.sku,
@@ -559,6 +587,11 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
                 "strategy": overview["strategy"]["code"],
                 "price": str(offer.price) if offer else None,
                 "discounted_price": str(discounted) if discounted else None,
+                "product_status": product_status,
+                "variant_status": variant_status,
+                "offer_status": offer_status,
+                "storefront_visible": not storefront_blockers,
+                "storefront_blockers": storefront_blockers,
             }
             if stock_filters_match(row):
                 result.append(row)

@@ -402,6 +402,59 @@ class VendorInventoryPricingTests(TestCase):
         self.assertEqual(first["summary"]["out_of_stock"], 0)
         self.assertEqual(second_page["summary"], first["summary"])
 
+    def test_inventory_overview_reports_storefront_gates(self):
+        """Each row names the product, variant, and offer states the storefront
+        checks, and why the row is hidden when one of them is not satisfied."""
+        self._stock()
+
+        row = self._overview()["results"][0]
+
+        self.assertEqual(row["product_status"], "active")
+        self.assertEqual(row["variant_status"], "active")
+        self.assertEqual(row["offer_status"], "none")
+        self.assertFalse(row["storefront_visible"])
+        self.assertEqual(row["storefront_blockers"], ["offer_missing"])
+
+    def test_inventory_overview_marks_listed_variant_visible(self):
+        self._stock()
+        BusinessOffer.objects.create(
+            business=self.business,
+            variant=self.variant,
+            price=Decimal("100.00"),
+        )
+
+        row = self._overview()["results"][0]
+
+        self.assertEqual(row["offer_status"], "active")
+        self.assertTrue(row["storefront_visible"])
+        self.assertEqual(row["storefront_blockers"], [])
+
+    def test_inventory_overview_explains_every_blocker(self):
+        self._stock()
+        BusinessOffer.objects.create(
+            business=self.business,
+            variant=self.variant,
+            price=Decimal("100.00"),
+            is_active=False,
+        )
+        pending, _ = ProductStatus.objects.get_or_create(name="pending")
+        self.product.status = pending
+        self.product.save(update_fields=["status"])
+        inactive, _ = ProductVariantStatus.objects.get_or_create(name="inactive")
+        self.variant.status = inactive
+        self.variant.save(update_fields=["status"])
+
+        row = self._overview()["results"][0]
+
+        self.assertEqual(row["product_status"], "pending")
+        self.assertEqual(row["variant_status"], "inactive")
+        self.assertEqual(row["offer_status"], "inactive")
+        self.assertFalse(row["storefront_visible"])
+        self.assertEqual(
+            row["storefront_blockers"],
+            ["product_not_active", "variant_not_active", "offer_inactive"],
+        )
+
     def test_variant_patch_persists_min_stock(self):
         """PATCH /vendor/variants/:id stores the submitted min_stock threshold."""
         request = self.factory.patch(
