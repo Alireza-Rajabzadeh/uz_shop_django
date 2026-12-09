@@ -236,6 +236,115 @@ class StorefrontProductSearchTests(TestCase):
         self.assertEqual(item["pricing"]["minimum_price"], "80.00")
         self.assertEqual(item["pricing"]["minimum_effective_price"], "72.00")
 
+    def test_search_pricing_range_spans_cheapest_and_dearest_offers(self):
+        product = self.create_product("Zeta Range Phone", self.samsung)
+        self.create_variant(product, "cheap", "80.00", [self.blue])
+        self.create_variant(product, "dear", "100.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products", {"q": "range phone"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        item = response.data["data"]["results"][0]
+        self.assertEqual(item["id"], product.id)
+        self.assertEqual(
+            item["pricing"],
+            {
+                "minimum_price": "80.00",
+                "minimum_effective_price": "80.00",
+                "maximum_price": "100.00",
+                "maximum_effective_price": "100.00",
+            },
+        )
+
+    def test_search_pricing_range_keeps_each_bound_on_one_offer(self):
+        product = self.create_product("Zeta Range Discount Phone", self.samsung)
+        # The deepest discount sets the lower bound; the undiscounted offer
+        # sets the upper bound. Each bound's price and effective price must
+        # come from that same offer, not mix two offers.
+        self.create_variant(
+            product,
+            "deep",
+            "100.00",
+            [self.blue],
+            discount_type="percentage",
+            discount_value="50.00",
+        )
+        self.create_variant(product, "flat", "90.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products", {"q": "range discount phone"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pricing = response.data["data"]["results"][0]["pricing"]
+        self.assertEqual(pricing["minimum_price"], "100.00")
+        self.assertEqual(pricing["minimum_effective_price"], "50.00")
+        self.assertEqual(pricing["maximum_price"], "90.00")
+        self.assertEqual(pricing["maximum_effective_price"], "90.00")
+
+    def test_search_pricing_range_prefers_in_stock_offers_on_both_bounds(self):
+        product = self.create_product("Zeta Range Stock Phone", self.samsung)
+        in_stock = self.create_variant(
+            product, "stocked", "50.00", [self.blue]
+        )
+        self.create_variant(product, "unstocked", "500.00", [self.black])
+        self.create_stock(self.business, in_stock)
+
+        response = self.client.get(
+            "/api/storefront/products", {"q": "range stock phone"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pricing = response.data["data"]["results"][0]["pricing"]
+        # A listed-but-unsold offer never sets either bound while a sold one
+        # exists, mirroring the in-stock-first rule of the minimum.
+        self.assertEqual(pricing["minimum_price"], "50.00")
+        self.assertEqual(pricing["maximum_price"], "50.00")
+        self.assertEqual(pricing["minimum_effective_price"], "50.00")
+        self.assertEqual(pricing["maximum_effective_price"], "50.00")
+
+    def test_search_pricing_range_uses_every_offer_when_none_is_in_stock(self):
+        product = self.create_product("Zeta Range Sold Out Phone", self.samsung)
+        self.create_variant(product, "cheap", "50.00", [self.blue])
+        self.create_variant(product, "dear", "500.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products", {"q": "range sold out phone"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pricing = response.data["data"]["results"][0]["pricing"]
+        self.assertEqual(pricing["minimum_price"], "50.00")
+        self.assertEqual(pricing["maximum_price"], "500.00")
+
+    def test_search_and_detail_pricing_ranges_agree(self):
+        product = self.create_product("Zeta Consistent Phone", self.samsung)
+        self.create_variant(product, "cheap", "80.00", [self.blue])
+        self.create_variant(product, "dear", "100.00", [self.black])
+
+        search = self.client.get(
+            "/api/storefront/products", {"q": "consistent phone"}
+        )
+        detail = self.client.get(f"/api/storefront/products/{product.slug}")
+
+        self.assertEqual(search.status_code, 200, search.data)
+        self.assertEqual(detail.status_code, 200, detail.data)
+        search_pricing = search.data["data"]["results"][0]["pricing"]
+        detail_pricing = detail.data["data"]["pricing"]
+        for field in (
+            "minimum_price",
+            "minimum_effective_price",
+            "maximum_price",
+            "maximum_effective_price",
+        ):
+            self.assertEqual(
+                Decimal(search_pricing[field]),
+                detail_pricing[field],
+                field,
+            )
+
     def test_search_filters_and_orders_by_effective_price(self):
         cheap = self.create_product("Zeta Cheap", self.samsung)
         dear = self.create_product("Zeta Dear", self.samsung)
@@ -334,6 +443,9 @@ class StorefrontProductSearchTests(TestCase):
         self.assertEqual(data["pricing"]["minimum_price"], Decimal("100.00"))
         self.assertEqual(
             data["pricing"]["minimum_effective_price"], Decimal("90.00")
+        )
+        self.assertEqual(
+            data["pricing"]["maximum_price"], Decimal("100.00")
         )
         self.assertEqual(
             data["pricing"]["maximum_effective_price"], Decimal("90.00")
@@ -925,6 +1037,8 @@ class StorefrontProductSearchTests(TestCase):
         self.assertFalse(unsold_item["availability"]["in_stock"])
         self.assertIsNone(unsold_item["pricing"]["minimum_price"])
         self.assertIsNone(unsold_item["pricing"]["minimum_effective_price"])
+        self.assertIsNone(unsold_item["pricing"]["maximum_price"])
+        self.assertIsNone(unsold_item["pricing"]["maximum_effective_price"])
         self.assertEqual(unsold_item["offers"]["seller_count"], 0)
         self.assertEqual(unsold_item["offers"]["in_stock_seller_count"], 0)
         self.assertEqual(by_id[sold.id]["pricing"]["minimum_price"], "100.00")

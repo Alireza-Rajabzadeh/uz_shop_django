@@ -214,25 +214,36 @@ class PostgresProductSearchBackend:
         )
         if business_id is not None:
             offers = offers.filter(business_id=business_id)
-        offers = (
-            offers.annotate(
-                _available=cls._offer_available_expression(),
-                _effective_price=cls._effective_price_expression(),
-            )
-            .order_by(
-                Case(
-                    When(_available__gt=0, then=Value(0)),
-                    default=Value(1),
-                    output_field=IntegerField(),
-                ),
-                "_effective_price",
-                "business_id",
-                "id",
-            )
+        in_stock_first = Case(
+            When(_available__gt=0, then=Value(0)),
+            default=Value(1),
+            output_field=IntegerField(),
+        )
+        offers = offers.annotate(
+            _available=cls._offer_available_expression(),
+            _effective_price=cls._effective_price_expression(),
+        )
+        cheapest = offers.order_by(
+            in_stock_first,
+            "_effective_price",
+            "business_id",
+            "id",
+        )
+        # The range's upper bound describes the same kind of offer as the
+        # lower bound: an in-stock offer when one exists, otherwise any listed
+        # offer. Only the effective-price direction is reversed, so the two
+        # columns of each bound still belong to the same offer.
+        dearest = offers.order_by(
+            in_stock_first,
+            "-_effective_price",
+            "business_id",
+            "id",
         )
         return queryset.annotate(
-            minimum_price=Subquery(offers.values("price")[:1]),
-            minimum_effective_price=Subquery(offers.values("_effective_price")[:1]),
+            minimum_price=Subquery(cheapest.values("price")[:1]),
+            minimum_effective_price=Subquery(cheapest.values("_effective_price")[:1]),
+            maximum_price=Subquery(dearest.values("price")[:1]),
+            maximum_effective_price=Subquery(dearest.values("_effective_price")[:1]),
         )
 
     def _apply_filters(self, queryset, criteria, excluded=None):
@@ -484,6 +495,16 @@ class PostgresProductSearchBackend:
                 "minimum_effective_price": (
                     str(product.minimum_effective_price)
                     if product.minimum_effective_price is not None
+                    else None
+                ),
+                "maximum_price": (
+                    str(product.maximum_price)
+                    if product.maximum_price is not None
+                    else None
+                ),
+                "maximum_effective_price": (
+                    str(product.maximum_effective_price)
+                    if product.maximum_effective_price is not None
                     else None
                 ),
             },

@@ -269,6 +269,7 @@ class StorefrontProductService:
             "pricing": {
                 "minimum_price": min(prices, default=None),
                 "minimum_effective_price": min(effective_prices, default=None),
+                "maximum_price": max(prices, default=None),
                 "maximum_effective_price": max(effective_prices, default=None),
             },
             "availability": {
