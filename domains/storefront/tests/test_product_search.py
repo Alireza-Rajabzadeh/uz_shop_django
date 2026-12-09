@@ -654,6 +654,190 @@ class StorefrontProductSearchTests(TestCase):
         self.assertTrue(results[0]["variant_match"]["exact_combination"])
         self.assertFalse(results[1]["variant_match"]["exact_combination"])
 
+    def test_exact_variant_match_prices_only_that_variant(self):
+        product = self.create_product("Variant Scoped Phone", self.samsung)
+        self.create_variant(product, "blue", "100.00", [self.blue])
+        self.create_variant(product, "black", "80.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products",
+            {f"variant[{self.color.id}]": self.blue.id},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        item = response.data["data"]["results"][0]
+        self.assertEqual(item["id"], product.id)
+        self.assertTrue(item["variant_match"]["exact_combination"])
+        self.assertEqual(
+            item["pricing"],
+            {
+                "minimum_price": "100.00",
+                "minimum_effective_price": "100.00",
+                "maximum_price": "100.00",
+                "maximum_effective_price": "100.00",
+            },
+        )
+
+    def test_exact_variant_match_prices_its_own_discount(self):
+        product = self.create_product("Variant Scoped Discount Phone", self.samsung)
+        self.create_variant(
+            product,
+            "blue",
+            "100.00",
+            [self.blue],
+            discount_type="percentage",
+            discount_value="50.00",
+        )
+        self.create_variant(product, "black", "80.00", [self.black])
+
+        response = self.client.get(
+            "/api/storefront/products",
+            {f"variant[{self.color.id}]": self.blue.id},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pricing = response.data["data"]["results"][0]["pricing"]
+        self.assertEqual(pricing["minimum_price"], "100.00")
+        self.assertEqual(pricing["minimum_effective_price"], "50.00")
+        self.assertEqual(pricing["maximum_price"], "100.00")
+        self.assertEqual(pricing["maximum_effective_price"], "50.00")
+
+    def test_without_exact_variant_match_pricing_stays_product_wide(self):
+        product = self.create_product("Loose Variant Pricing Phone", self.samsung)
+        # Each filter matches one variant, but no single variant matches both,
+        # so there is no exact combination to price.
+        self.create_variant(product, "blue", "100.00", [self.blue])
+        self.create_variant(product, "storage", "80.00", [self.storage_256])
+
+        response = self.client.get(
+            "/api/storefront/products",
+            {
+                f"variant[{self.color.id}]": self.blue.id,
+                f"variant[{self.storage.id}]": self.storage_256.id,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        item = response.data["data"]["results"][0]
+        self.assertEqual(item["id"], product.id)
+        self.assertFalse(item["variant_match"]["exact_combination"])
+        self.assertIsNone(item["variant_match"]["variant_id"])
+        self.assertEqual(item["pricing"]["minimum_price"], "80.00")
+        self.assertEqual(item["pricing"]["maximum_price"], "100.00")
+
+    def test_inactive_variant_is_not_an_exact_match(self):
+        product = self.create_product("Inactive Variant Phone", self.samsung)
+        self.create_variant(product, "black", "80.00", [self.black])
+        inactive = self.create_variant(product, "blue", "100.00", [self.blue])
+        inactive_status, _ = ProductVariantStatus.objects.get_or_create(
+            name="inactive"
+        )
+        inactive.status = inactive_status
+        inactive.save(update_fields=["status"])
+
+        response = self.client.get(
+            "/api/storefront/products",
+            {f"variant[{self.color.id}]": self.blue.id},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        item = response.data["data"]["results"][0]
+        self.assertFalse(item["variant_match"]["exact_combination"])
+        self.assertIsNone(item["variant_match"]["variant_id"])
+        # Neither the match nor the price may come from the retired variant.
+        self.assertEqual(item["pricing"]["minimum_price"], "80.00")
+        self.assertEqual(item["pricing"]["maximum_price"], "80.00")
+
+    def test_exact_variant_match_respects_the_seller_scope(self):
+        product = self.create_product("Seller Scoped Variant Phone", self.samsung)
+        blue = self.create_variant(product, "blue", "100.00", [self.blue])
+        black = self.create_variant(product, "black", "80.00", [self.black])
+        second = self.create_second_business()
+        BusinessOffer.objects.create(
+            business=second,
+            variant=blue,
+            price=Decimal("90.00"),
+        )
+
+        second_blue = self.client.get(
+            "/api/storefront/products",
+            {
+                f"variant[{self.color.id}]": self.blue.id,
+                "business": second.id,
+            },
+        )
+        second_black = self.client.get(
+            "/api/storefront/products",
+            {
+                f"variant[{self.color.id}]": self.black.id,
+                "business": second.id,
+            },
+        )
+        first_blue = self.client.get(
+            "/api/storefront/products",
+            {
+                f"variant[{self.color.id}]": self.blue.id,
+                "business": self.business.id,
+            },
+        )
+
+        self.assertEqual(second_blue.status_code, 200, second_blue.data)
+        second_blue_item = second_blue.data["data"]["results"][0]
+        self.assertTrue(second_blue_item["variant_match"]["exact_combination"])
+        self.assertEqual(second_blue_item["variant_match"]["variant_id"], blue.id)
+        self.assertEqual(second_blue_item["pricing"]["minimum_price"], "90.00")
+        self.assertEqual(second_blue_item["pricing"]["maximum_price"], "90.00")
+
+        # This seller does not offer the black variant, so it is not an exact
+        # match and the card falls back to the product-wide range of their
+        # own offers.
+        self.assertEqual(second_black.status_code, 200, second_black.data)
+        second_black_item = second_black.data["data"]["results"][0]
+        self.assertFalse(second_black_item["variant_match"]["exact_combination"])
+        self.assertIsNone(second_black_item["variant_match"]["variant_id"])
+        self.assertEqual(second_black_item["pricing"]["minimum_price"], "90.00")
+        self.assertEqual(second_black_item["pricing"]["maximum_price"], "90.00")
+
+        self.assertEqual(first_blue.status_code, 200, first_blue.data)
+        first_blue_item = first_blue.data["data"]["results"][0]
+        self.assertTrue(first_blue_item["variant_match"]["exact_combination"])
+        self.assertEqual(first_blue_item["variant_match"]["variant_id"], blue.id)
+        self.assertEqual(first_blue_item["pricing"]["minimum_price"], "100.00")
+        self.assertEqual(first_blue_item["pricing"]["maximum_price"], "100.00")
+
+    def test_variant_scoped_pricing_prefers_in_stock_offers(self):
+        product = self.create_product("Variant Scoped Stock Phone", self.samsung)
+        blue = self.create_variant(product, "blue", "900.00", [self.blue])
+        black = self.create_variant(product, "black", "100.00", [self.black])
+        self.create_stock(self.business, black)
+        second = self.create_second_business()
+        BusinessOffer.objects.create(
+            business=second,
+            variant=blue,
+            price=Decimal("1200.00"),
+        )
+        self.create_stock(second, blue)
+
+        scoped = self.client.get(
+            "/api/storefront/products",
+            {f"variant[{self.color.id}]": self.blue.id},
+        )
+        product_wide = self.client.get(
+            "/api/storefront/products", {"ids": [product.id]}
+        )
+
+        self.assertEqual(scoped.status_code, 200, scoped.data)
+        scoped_pricing = scoped.data["data"]["results"][0]["pricing"]
+        # The exact offer of the business with stock wins; the cheaper but
+        # out-of-stock offer of the same variant never sets a bound.
+        self.assertEqual(scoped_pricing["minimum_price"], "1200.00")
+        self.assertEqual(scoped_pricing["maximum_price"], "1200.00")
+
+        self.assertEqual(product_wide.status_code, 200, product_wide.data)
+        wide_pricing = product_wide.data["data"]["results"][0]["pricing"]
+        self.assertEqual(wide_pricing["minimum_price"], "100.00")
+        self.assertEqual(wide_pricing["maximum_price"], "1200.00")
+
     def test_search_filters_by_category_slug_including_descendants(self):
         child = Category.objects.create(
             name="Smartphones",

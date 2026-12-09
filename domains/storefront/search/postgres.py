@@ -148,7 +148,7 @@ class PostgresProductSearchBackend:
                 | Exists(matching_details)
                 | Exists(matching_variants)
             )
-        queryset = self._annotate_price_fields(queryset, criteria.business_id)
+        queryset = self._annotate_price_fields(queryset, criteria)
         if criteria.include_unavailable:
             return queryset
         return queryset.filter(minimum_effective_price__isnull=False)
@@ -203,9 +203,22 @@ class PostgresProductSearchBackend:
             output_field=IntegerField(),
         )
 
-    @classmethod
-    def _annotate_price_fields(cls, queryset, business_id=None):
+    def _annotate_price_fields(self, queryset, criteria):
         from domains.marketplace.models import BusinessOffer
+
+        business_id = criteria.business_id
+        # A variant-filtered search prices the exact variant when one matches;
+        # otherwise the product-wide range below is already correct. Scoping by
+        # ordering (rather than filtering) keeps that fallback, because a
+        # product with no exact variant has no row in the scoped tier.
+        if criteria.variant_filters:
+            queryset = queryset.annotate(
+                _price_scope_variant_id=Subquery(
+                    self._exact_variants(
+                        criteria.variant_filters, business_id
+                    ).values("id")[:1]
+                )
+            )
 
         offers = BusinessOffer.objects.filter(
             variant__product_id=OuterRef("pk"),
@@ -220,10 +233,24 @@ class PostgresProductSearchBackend:
             output_field=IntegerField(),
         )
         offers = offers.annotate(
-            _available=cls._offer_available_expression(),
-            _effective_price=cls._effective_price_expression(),
+            _available=self._offer_available_expression(),
+            _effective_price=self._effective_price_expression(),
         )
+        scope = ()
+        if criteria.variant_filters:
+            offers = offers.annotate(
+                _exact_scope=Case(
+                    When(
+                        variant_id=OuterRef("_price_scope_variant_id"),
+                        then=Value(0),
+                    ),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                )
+            )
+            scope = ("_exact_scope",)
         cheapest = offers.order_by(
+            *scope,
             in_stock_first,
             "_effective_price",
             "business_id",
@@ -234,6 +261,7 @@ class PostgresProductSearchBackend:
         # offer. Only the effective-price direction is reversed, so the two
         # columns of each bound still belong to the same offer.
         dearest = offers.order_by(
+            *scope,
             in_stock_first,
             "-_effective_price",
             "business_id",
@@ -369,15 +397,33 @@ class PostgresProductSearchBackend:
             id__in=offer_variant_ids,
         )
 
-    def _exact_variants(self, criteria):
-        variants = ProductVariants.objects.filter(product_id=OuterRef("pk"))
-        for selection in criteria.variant_filters:
+    def _exact_variants(self, variant_filters, business_id=None):
+        from domains.marketplace.models import BusinessOffer
+
+        variants = ProductVariants.objects.filter(
+            product_id=OuterRef("pk"),
+            status__name__iexact="active",
+        )
+        for selection in variant_filters:
             matching = ProductVariantSelection.objects.filter(
                 variant_id=OuterRef("pk"),
                 attribute_id=selection.field_id,
                 option_id__in=selection.value_ids,
             )
             variants = variants.filter(Exists(matching))
+        if business_id is not None:
+            # In a seller-scoped list the matched variant has to be one this
+            # seller actually offers, or the card would name a variant the
+            # caller cannot see on that storefront.
+            variants = variants.filter(
+                Exists(
+                    BusinessOffer.objects.filter(
+                        variant_id=OuterRef("pk"),
+                        business_id=business_id,
+                        is_active=True,
+                    )
+                )
+            )
         return variants.order_by("id")
 
     @classmethod
@@ -419,11 +465,13 @@ class PostgresProductSearchBackend:
             ),
         )
         if criteria.variant_filters:
-            exact = self._exact_variants(criteria)
             queryset = queryset.annotate(
-                exact_variant_id=Subquery(exact.values("id")[:1]),
+                exact_variant_id=F("_price_scope_variant_id"),
                 exact_combination=Case(
-                    When(exact_variant_id__isnull=False, then=Value(True)),
+                    When(
+                        _price_scope_variant_id__isnull=False,
+                        then=Value(True),
+                    ),
                     default=Value(False),
                     output_field=BooleanField(),
                 ),
