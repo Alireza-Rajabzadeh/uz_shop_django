@@ -175,6 +175,38 @@ class BusinessService:
         return root, queryset.distinct().order_by("display_name", "id")
 
     @staticmethod
+    def root_category_ids(category_ids):
+        """Resolve category ids to their roots, dropping duplicates.
+
+        Registration is root-only: the vendor picker, the public browse query,
+        and the storefront layout all compare against root ids. A child id can
+        still reach a write through old data or the development fixtures that
+        were built before the taxonomy grew parents, so resolve here instead of
+        letting the row drift out of every root-level read.
+        """
+        from domains.catalog.models import Category
+
+        parent_by_id = dict(Category.objects.values_list("id", "parent_id"))
+        resolved = {}
+
+        def root_of(category_id):
+            if category_id in resolved:
+                return resolved[category_id]
+            seen = set()
+            current = category_id
+            while (
+                current in parent_by_id
+                and parent_by_id[current] is not None
+                and current not in seen
+            ):
+                seen.add(current)
+                current = parent_by_id[current]
+            resolved[category_id] = current
+            return current
+
+        return {root_of(category_id) for category_id in category_ids}
+
+    @staticmethod
     @transaction.atomic
     def replace_profile_categories(business, category_ids):
         """Replace the whole registered-category set for one business.
@@ -185,7 +217,7 @@ class BusinessService:
         existing_ids = set(
             BusinessCategory.objects.filter(business=business).values_list("category_id", flat=True)
         )
-        new_ids = set(category_ids)
+        new_ids = BusinessService.root_category_ids(category_ids)
         to_remove = existing_ids - new_ids
         to_add = new_ids - existing_ids
 

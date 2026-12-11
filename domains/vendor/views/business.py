@@ -453,6 +453,57 @@ class VendorBusinessDashboardView(APIView):
         })
 
 
+class VendorBusinessOverviewView(APIView):
+    """Every part of the seller's business in a single read.
+
+    The profile tab renders a complete overview. Fetching each section from its
+    own endpoint would mean six round-trips for one screen, so this view joins
+    the same serializers the edit screens already use. An empty list means the
+    seller never configured that section, exactly as it does elsewhere.
+    """
+
+    authentication_classes = [VendorJWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        business = _get_business(request)
+        if not business:
+            return api_response(data=None)
+
+        settings = _business_settings(business)
+        active = BusinessSubdomainService.get_active_subdomain(business)
+        phones = BusinessPhone.objects.filter(business=business).order_by("position")
+        social_links = (
+            BusinessSocialLink.objects.filter(business=business)
+            .select_related("social_media", "icon__file__status")
+            .order_by("position")
+        )
+        working_days = BusinessWorkingDay.objects.filter(
+            vendor=request.user
+        ).order_by("weekday")
+
+        return api_response(
+            data={
+                "profile": VendorBusinessProfileSerializer(business).data,
+                "phones": VendorBusinessPhoneSerializer(phones, many=True).data,
+                "social_links": VendorBusinessSocialLinkSerializer(
+                    social_links, many=True
+                ).data,
+                "working_days": VendorBusinessWorkingDaySerializer(
+                    working_days, many=True
+                ).data,
+                "categories": settings["categories"],
+                "service_modes": settings["service_modes"],
+                "shipments": settings["shipments"],
+                "charges": settings["charges"],
+                "subdomain": {
+                    "current_subdomain": active.subdomain if active else None,
+                    "status": active.status.code if active else None,
+                },
+            }
+        )
+
+
 class VendorBusinessCategoryView(APIView):
     authentication_classes = [VendorJWTAuthentication]
     permission_classes = [IsAuthenticated]
@@ -505,25 +556,11 @@ class VendorBusinessCategoryView(APIView):
         serializer.is_valid(raise_exception=True)
         category_ids = serializer.validated_data["category_ids"]
 
-        existing_ids = set(
-            BusinessCategory.objects.filter(business=business)
-            .values_list("category_id", flat=True)
+        # Registration is root-only; the service folds any id the caller sends
+        # so a registration can never drift below the root the picker reads.
+        categories = BusinessService.replace_profile_categories(
+            business, category_ids
         )
-        new_ids = set(category_ids)
-
-        to_remove = existing_ids - new_ids
-        to_add = new_ids - existing_ids
-
-        if to_remove:
-            BusinessCategory.objects.filter(business=business, category_id__in=to_remove).delete()
-
-        if to_add:
-            BusinessCategory.objects.bulk_create([
-                BusinessCategory(business=business, category_id=cid)
-                for cid in to_add
-            ])
-
-        categories = BusinessCategory.objects.filter(business=business).select_related("category")
         return api_response(data=BusinessCategorySerializer(categories, many=True).data)
 
 

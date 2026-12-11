@@ -24,6 +24,7 @@ from .views.business import (
     VendorBusinessWorkingDayUpsertView,
     VendorBusinessWorkingDayDetailView,
     VendorBusinessDashboardView,
+    VendorBusinessOverviewView,
     VendorBusinessCategoryView,
     VendorCategorySearchView,
     VendorBusinessShipmentListCreateView,
@@ -129,6 +130,7 @@ urlpatterns = [
     path("business/working-days/upsert", VendorBusinessWorkingDayUpsertView.as_view()),
     path("business/working-days/<int:pk>", VendorBusinessWorkingDayDetailView.as_view()),
     path("business/dashboard", VendorBusinessDashboardView.as_view()),
+    path("business/overview", VendorBusinessOverviewView.as_view()),
     path("business/categories", VendorBusinessCategoryView.as_view()),
     path("business/categories/search", VendorCategorySearchView.as_view()),
     path(

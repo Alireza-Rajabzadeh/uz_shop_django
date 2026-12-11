@@ -422,6 +422,50 @@ class BusinessCategoryModelTests(TransactionTestCase):
         BusinessCategory.objects.create(business=bp2, category=category)
         self.assertEqual(BusinessCategory.objects.filter(category=category).count(), 2)
 
+    def test_replace_folds_a_child_id_to_its_root(self):
+        from domains.business.services.business_service import BusinessService
+
+        business = self._get_or_create_business()
+        cat_status, _ = CategoryStatus.objects.get_or_create(name="active")
+        root = Category.objects.create(name="Electronics", status=cat_status)
+        child = Category.objects.create(
+            name="Phones", parent=root, status=cat_status
+        )
+
+        BusinessService.replace_profile_categories(business, [child.id])
+
+        registered = list(
+            BusinessCategory.objects.filter(business=business).values_list(
+                "category_id", flat=True
+            )
+        )
+        self.assertEqual(registered, [root.id])
+
+    def test_replace_keeps_one_row_for_children_of_the_same_root(self):
+        from domains.business.services.business_service import BusinessService
+
+        business = self._get_or_create_business()
+        cat_status, _ = CategoryStatus.objects.get_or_create(name="active")
+        root = Category.objects.create(name="Electronics", status=cat_status)
+        phones = Category.objects.create(
+            name="Phones", parent=root, status=cat_status
+        )
+        laptops = Category.objects.create(
+            name="Laptops", parent=root, status=cat_status
+        )
+
+        BusinessService.replace_profile_categories(
+            business, [root.id, phones.id, laptops.id]
+        )
+
+        self.assertEqual(
+            BusinessCategory.objects.filter(business=business).count(), 1
+        )
+        self.assertEqual(
+            BusinessCategory.objects.get(business=business).category_id,
+            root.id,
+        )
+
 
 class BusinessCategoryAPITests(APITestCase):
     @classmethod
