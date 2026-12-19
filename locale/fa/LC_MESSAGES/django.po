@@ -508,9 +508,8 @@ msgid "Quantity must be greater than zero."
 msgstr "تعداد باید بزرگ‌تر از صفر باشد."
 
 #: domains/cart/services.py:326 domains/catalog/api/views.py:971
-#: domains/catalog/api/views.py:1008
-#, fuzzy
-#| msgid "Address not found."
+#: domains/catalog/api/views.py:1008 domains/vendor/views/inventory.py
+#: domains/vendor/views/products.py
 msgid "Variant not found."
 msgstr "تنوع پیدا نشد."
 
@@ -1917,6 +1916,28 @@ msgstr "بستر صفحه نامعتبر است."
 #: domains/business_content/views/vendor_page.py:93
 msgid "exclude_component_ids must be a list of component IDs."
 msgstr "فیلد exclude_component_ids باید فهرستی از شناسه‌های کامپوننت باشد."
+
+#: domains/vendor/views/inventory.py
+msgid "Supply not found."
+msgstr "تامین یافت نشد."
+
+#: domains/vendor/services/vendor_product_service.py
+#: domains/vendor/views/products.py
+msgid "This product must be active before its variants can be added or managed."
+msgstr "این محصول باید فعال باشد تا بتوان تنوع‌های آن را افزود یا مدیریت کرد."
+
+#: domains/vendor/services/vendor_product_service.py
+msgid "This variant cannot be edited while it is not active or waiting for admin confirmation."
+msgstr "این تنوع تا زمانی که فعال یا در انتظار تایید مدیر نباشد قابل ویرایش نیست."
+
+#: domains/vendor/services/vendor_product_service.py
+#: domains/vendor/views/products.py
+msgid "This variant is waiting for admin confirmation."
+msgstr "این تنوع در انتظار تایید مدیر است."
+
+#: domains/vendor/services/vendor_product_service.py
+msgid "This variant must be active before it can be managed."
+msgstr "این تنوع باید فعال باشد تا بتوان آن را مدیریت کرد."
 
 #~ msgid ""
 #~ "No active business offer exists for this variant. Create a BusinessOffer "

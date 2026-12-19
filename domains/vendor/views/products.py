@@ -1,6 +1,6 @@
 from decimal import Decimal, InvalidOperation
 
-from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext as _
 from rest_framework.exceptions import ValidationError, NotFound, PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -92,7 +92,19 @@ def _parse_product_ids(values):
 
 
 def _get_vendor_product(product_id, category_ids):
-    return get_object_or_404(Product, id=product_id, categories__id__in=category_ids)
+    # `get_object_or_404` with a multi-valued category join raises
+    # MultipleObjectsReturned when the product has more than one category in
+    # scope, so resolve one distinct row explicitly.
+    product = (
+        Product.objects.filter(
+            id=product_id, categories__id__in=category_ids
+        )
+        .distinct()
+        .first()
+    )
+    if product is None:
+        raise NotFound(_("Product not found."))
+    return product
 
 
 def _get_vendor_variant(variant_id, category_ids, vendor):
@@ -101,21 +113,24 @@ def _get_vendor_variant(variant_id, category_ids, vendor):
 
     # `status` is load-bearing for the review gate, so it rides along instead
     # of costing a query per request.
-    variant = get_object_or_404(
+    variant = (
         ProductVariants.objects.select_related(
             "product", "product__status", "status"
-        ),
-        id=variant_id,
+        )
+        .filter(id=variant_id)
+        .first()
     )
+    if variant is None:
+        raise NotFound(_("Variant not found."))
     product_ids = set(
         Product.objects.filter(categories__id__in=category_ids).values_list("id", flat=True)
     )
     if variant.product_id not in product_ids:
-        raise NotFound("Variant not found.")
+        raise NotFound(_("Variant not found."))
     # Another vendor's unconfirmed draft is not this vendor's to read, so it
     # reports as missing rather than forbidden.
     if not vendor_product_service.can_vendor_read_variant(variant, vendor):
-        raise NotFound("Variant not found.")
+        raise NotFound(_("Variant not found."))
     return variant
 
 
@@ -242,7 +257,7 @@ class VendorProductDetailView(APIView):
     def get(self, request, id):
         _, category_ids = _get_business_category_ids(request.user)
         if not category_ids:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
         product = _get_vendor_product(id, category_ids)
         serialized = VendorProductDetailSerializer(
             product, context={"vendor": request.user}
@@ -395,9 +410,9 @@ class VendorFileUploadView(APIView):
         if tenant_business is not None and (
             business is None or business.id != tenant_business.id
         ):
-            raise NotFound("Business profile not found.")
+            raise NotFound(_("Business profile not found."))
         if business is None:
-            raise NotFound("Business profile not found.")
+            raise NotFound(_("Business profile not found."))
 
         serializer = FileUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -472,14 +487,14 @@ class VendorProductVariantListCreateView(APIView):
     def post(self, request, product_id):
         _, category_ids = _get_business_category_ids(request.user)
         if not category_ids:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
         product = _get_vendor_product(product_id, category_ids)
         # Level one runs before the payload: no variant is added to a product
         # that is not activated.
         if not vendor_product_service.can_manage_variants(product):
             raise PermissionDenied(
-                "This product must be active before its variants can be "
-                "added or managed."
+                _("This product must be active before its variants can be "
+                  "added or managed.")
             )
         serializer = ProductVariantWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -503,7 +518,7 @@ class VendorProductVariantFormOptionsView(APIView):
     def get(self, request, product_id):
         business, category_ids = _get_business_category_ids(request.user)
         if not category_ids:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
         product = _get_vendor_product(product_id, category_ids)
         try:
             # Defaults are unique per business, so a global lookup breaks as
@@ -628,7 +643,7 @@ class VendorProductVariantDetailView(APIView):
     def get(self, request, variant_id):
         _, category_ids = _get_business_category_ids(request.user)
         if not category_ids:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
         variant = self._get_vendor_variant(variant_id, category_ids, request.user)
         variant_data = ProductVariantSerializer(variant).data
 
@@ -694,7 +709,7 @@ class VendorProductVariantDetailView(APIView):
     def patch(self, request, variant_id):
         _, category_ids = _get_business_category_ids(request.user)
         if not category_ids:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
         variant = self._get_vendor_variant(variant_id, category_ids, request.user)
         # Both levels are checked before the business lookup and before the
         # payload: an active product, and a variant that is either its
@@ -702,7 +717,7 @@ class VendorProductVariantDetailView(APIView):
         vendor_product_service.assert_variant_detail_manageable(variant)
         business = BusinessProfile.objects.filter(vendor=request.user).first()
         if not business:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
 
         if vendor_product_service.is_variant_awaiting_confirmation(variant):
             # Selections stay writable while the variant waits: that is the
@@ -716,7 +731,7 @@ class VendorProductVariantDetailView(APIView):
             ]
             if blocked:
                 raise PermissionDenied(
-                    "This variant is waiting for admin confirmation."
+                    _("This variant is waiting for admin confirmation.")
                 )
 
         offer_payload = self._sanitize_offer_payload(request.data)
@@ -768,7 +783,7 @@ class VendorVariantMarketplaceStatusView(APIView):
     def patch(self, request, variant_id):
         _, category_ids = _get_business_category_ids(request.user)
         if not category_ids:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
         variant = _get_vendor_variant(variant_id, category_ids, request.user)
         # Listing a variant on the marketplace is downstream of review: the
         # offer must not go live while the definition it prices is unapproved,
@@ -776,7 +791,7 @@ class VendorVariantMarketplaceStatusView(APIView):
         vendor_product_service.assert_variant_manageable(variant)
         business = BusinessProfile.objects.filter(vendor=request.user).first()
         if not business:
-            return api_response(False, "Business profile not found.", status_code=404)
+            return api_response(False, _("Business profile not found."), status_code=404)
 
         is_active = request.data.get("is_active")
         if not isinstance(is_active, bool):

@@ -1,4 +1,5 @@
 from django.db.models import Q, Value, BooleanField, Case, When
+from django.utils.translation import gettext as _
 from rapidfuzz import fuzz
 from rest_framework.exceptions import PermissionDenied
 
@@ -106,7 +107,7 @@ class VendorProductService:
             != VendorProductService.PRODUCT_VARIANT_STATUS
         ):
             raise PermissionDenied(
-                "This product must be active before its variants can be added or managed."
+                _("This product must be active before its variants can be added or managed.")
             )
 
     @staticmethod
@@ -128,8 +129,8 @@ class VendorProductService:
         VendorProductService.assert_product_can_manage_variants(variant.product)
         if not VendorProductService.can_manage_variant_detail(variant):
             raise PermissionDenied(
-                "This variant cannot be edited while it is not active "
-                "or waiting for admin confirmation."
+                _("This variant cannot be edited while it is not active "
+                  "or waiting for admin confirmation.")
             )
 
     @staticmethod
@@ -144,11 +145,11 @@ class VendorProductService:
         status_name = VendorProductService._status_name(variant)
         if status_name == VendorProductService.VARIANT_PENDING_STATUS:
             raise PermissionDenied(
-                "This variant is waiting for admin confirmation."
+                _("This variant is waiting for admin confirmation.")
             )
         if status_name not in VendorProductService.VARIANT_COMMERCIAL_STATUSES:
             raise PermissionDenied(
-                "This variant must be active before it can be managed."
+                _("This variant must be active before it can be managed.")
             )
 
     @staticmethod

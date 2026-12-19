@@ -505,11 +505,10 @@ msgid "Quantity must be greater than zero."
 msgstr ""
 
 #: domains/cart/services.py:326 domains/catalog/api/views.py:971
-#: domains/catalog/api/views.py:1008
-#, fuzzy
-#| msgid "Address not found."
+#: domains/catalog/api/views.py:1008 domains/vendor/views/inventory.py
+#: domains/vendor/views/products.py
 msgid "Variant not found."
-msgstr "Address not found."
+msgstr "Variant not found."
 
 #: domains/cart/services.py:362
 msgid "This item no longer exists."
@@ -1897,3 +1896,25 @@ msgstr ""
 #: domains/wishlist/views.py:79
 msgid "Removed from wishlist."
 msgstr ""
+
+#: domains/vendor/views/inventory.py
+msgid "Supply not found."
+msgstr "Supply not found."
+
+#: domains/vendor/services/vendor_product_service.py
+#: domains/vendor/views/products.py
+msgid "This product must be active before its variants can be added or managed."
+msgstr "This product must be active before its variants can be added or managed."
+
+#: domains/vendor/services/vendor_product_service.py
+msgid "This variant cannot be edited while it is not active or waiting for admin confirmation."
+msgstr "This variant cannot be edited while it is not active or waiting for admin confirmation."
+
+#: domains/vendor/services/vendor_product_service.py
+#: domains/vendor/views/products.py
+msgid "This variant is waiting for admin confirmation."
+msgstr "This variant is waiting for admin confirmation."
+
+#: domains/vendor/services/vendor_product_service.py
+msgid "This variant must be active before it can be managed."
+msgstr "This variant must be active before it can be managed."

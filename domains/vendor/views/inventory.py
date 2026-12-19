@@ -1,5 +1,7 @@
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext as _
+from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -56,50 +58,55 @@ class VendorInventoryAPIView(APIView):
     authentication_classes = [VendorJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
-    def _get_business(self, request):
-        business, _ = _get_business_category_ids(request.user)
+    def _get_business_context(self, request):
+        business, category_ids = _get_business_category_ids(request.user)
         if not business:
-            from rest_framework.exceptions import NotFound
-            raise NotFound("Business profile not found.")
+            raise NotFound(_("Business profile not found."))
+        return business, category_ids
+
+    def _get_business(self, request):
+        business, _ = self._get_business_context(request)
         return business
 
-    def _get_vendor_variant(self, variant_id, business):
+    def _get_vendor_variant(self, variant_id, business, category_ids):
         # `product__status` rides along because every write on this variant
         # checks that the product is active first.
-        variant = get_object_or_404(
-            ProductVariants.objects.select_related("product", "product__status", "status"),
-            id=variant_id,
+        variant = (
+            ProductVariants.objects.select_related(
+                "product", "product__status", "status"
+            )
+            .filter(id=variant_id)
+            .first()
         )
-        from domains.catalog.models import Product
+        if variant is None:
+            raise NotFound(_("Variant not found."))
         product_ids = set(
             Product.objects.filter(
-                categories__id__in=business.categories.values_list("category_id", flat=True)
+                categories__id__in=category_ids
             ).values_list("id", flat=True)
         )
         if variant.product_id not in product_ids:
-            from rest_framework.exceptions import NotFound
-            raise NotFound("Variant not found.")
+            raise NotFound(_("Variant not found."))
         # `_get_business` resolved this business from the requester, so
         # `business.vendor` is the caller. Another vendor's unconfirmed draft
         # is not readable through these endpoints either.
         if not VendorProductService.can_vendor_read_variant(variant, business.vendor):
-            from rest_framework.exceptions import NotFound
-            raise NotFound("Variant not found.")
+            raise NotFound(_("Variant not found."))
         return variant
 
 
 class VendorVariantInventoryDetailView(VendorInventoryAPIView):
     def get(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         details = inventory_service.get_variant_details(variant, business=business)
         return api_response(data=InventoryVariantDetailSerializer(details).data)
 
 
 class VendorVariantInventoryRefreshView(VendorInventoryAPIView):
     def post(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         VendorProductService.assert_variant_manageable(variant)
         try:
             inventory_service.refresh_variant_inventory(
@@ -115,8 +122,8 @@ class VendorVariantInventoryRefreshView(VendorInventoryAPIView):
 
 class VendorVariantPricingView(VendorInventoryAPIView):
     def get(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         # Optional query params are unsaved overrides, so the vendor can
         # calculate a price from supplies before any configuration is stored.
         query = VariantPricingQuerySerializer(data=request.query_params)
@@ -127,8 +134,8 @@ class VendorVariantPricingView(VendorInventoryAPIView):
         return api_response(data=VariantPricingOverviewSerializer(overview).data)
 
     def patch(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         VendorProductService.assert_variant_manageable(variant)
         serializer = VariantPricingWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -150,8 +157,8 @@ class VendorVariantPricingView(VendorInventoryAPIView):
 
 class VendorVariantPricingHistoryView(VendorInventoryAPIView):
     def get(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         history = MarketplacePricingService.get_price_history(variant, business=business)
         return api_response(
             data=OfferPriceHistorySerializer(history, many=True).data
@@ -224,8 +231,8 @@ class VendorInventoryAttributeDefinitionsView(VendorInventoryAPIView):
 
 class VendorVariantSupplyListView(VendorInventoryAPIView):
     def get(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         supplies = supply_service.search_supplies(
             business_id=business.id,
             variant_id=variant.id,
@@ -234,8 +241,8 @@ class VendorVariantSupplyListView(VendorInventoryAPIView):
         return api_response(data=SupplyListSerializer(rows, many=True).data)
 
     def post(self, request, variant_id):
-        business = self._get_business(request)
-        variant = self._get_vendor_variant(variant_id, business)
+        business, category_ids = self._get_business_context(request)
+        variant = self._get_vendor_variant(variant_id, business, category_ids)
         VendorProductService.assert_variant_manageable(variant)
         data = request.data.copy()
         data["variant_id"] = variant.id
@@ -259,10 +266,10 @@ class VendorSupplyDetailView(VendorInventoryAPIView):
         supply = supply_service.get_supply(supply_id)
         if supply is None:
             from rest_framework.exceptions import NotFound
-            raise NotFound("Supply not found.")
+            raise NotFound(_("Supply not found."))
         if supply.business_id != business.id:
             from rest_framework.exceptions import NotFound
-            raise NotFound("Supply not found.")
+            raise NotFound(_("Supply not found."))
         return supply
 
     def get(self, request, supply_id):
@@ -305,10 +312,10 @@ class VendorSupplyReceiveView(VendorInventoryAPIView):
         supply = supply_service.get_supply(supply_id)
         if supply is None:
             from rest_framework.exceptions import NotFound
-            raise NotFound("Supply not found.")
+            raise NotFound(_("Supply not found."))
         if supply.business_id != business.id:
             from rest_framework.exceptions import NotFound
-            raise NotFound("Supply not found.")
+            raise NotFound(_("Supply not found."))
         VendorProductService.assert_variant_manageable(supply.variant)
         serializer = SupplyReceiveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -413,11 +420,7 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
     def get(self, request):
         # Resolve the business and its category subtree together so the
         # expansion is not repeated.
-        business, category_ids = _get_business_category_ids(request.user)
-        if not business:
-            from rest_framework.exceptions import NotFound
-
-            raise NotFound("Business profile not found.")
+        business, category_ids = self._get_business_context(request)
 
         search = request.query_params.get("search", "").strip()
         strategy = request.query_params.get("strategy", "").strip().lower()
