@@ -4,7 +4,18 @@ from typing import NamedTuple
 
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
-from django.db.models import F, IntegerField, OuterRef, Q, Subquery, Sum
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -28,6 +39,9 @@ from domains.inventory.services.inventory_attribute_service import (
     InventoryAttributeService,
 )
 from domains.marketplace.models import BusinessOffer
+
+NORMAL_INVENTORY_TYPE_ID = 1
+SERIALIZED_INVENTORY_TYPE_ID = 2
 
 _VALID_TRANSITIONS = {
     InventoryUnitStateEnum.IN_STOCK.value: {
@@ -83,7 +97,7 @@ class InventoryService:
 
         primary_category = Category.objects.filter(
             products=OuterRef("product_id")
-        ).order_by("id").values("name")[:1]
+        ).order_by("id")
         # An inventory list shows the records a scope actually has, not the
         # whole catalog: a variant enters a business's inventory only once an
         # Inventory row exists for it (a received supply or a stock
@@ -97,8 +111,12 @@ class InventoryService:
             "product"
         ).prefetch_related(
             "product__categories", "selections__attribute", "selections__option"
-        ).annotate(primary_category_name=Subquery(primary_category))
+        ).annotate(
+            primary_category_id=Subquery(primary_category.values("id")[:1]),
+            primary_category_name=Subquery(primary_category.values("name")[:1]),
+        )
         queryset = self.annotate_variant_summaries(queryset, business=business)
+        queryset = self.annotate_inventory_types(queryset, business=business)
         if search:
             queryset = queryset.filter(Q(sku__icontains=search) | Q(product__name__icontains=search))
         if product is not None:
@@ -149,30 +167,47 @@ class InventoryService:
         return queryset.order_by(f"-{field}" if descending else field, "id")
 
     def serialize_variant_overview(self, variant, default_warehouse=None, business=None, offer=None, pricing=None):
-        primary_category = variant.product.categories.order_by("id").first()
+        if getattr(variant, "inventory_type_code", None):
+            type_data = {
+                "id": variant.resolved_inventory_type_id,
+                "code": variant.inventory_type_code,
+                "name": variant.inventory_type_name,
+                "fa_name": variant.inventory_type_fa_name,
+            }
+        else:
+            inventory_type = self._get_inventory_type(variant, business=business)
+            type_data = {
+                "id": inventory_type.id,
+                "code": inventory_type.code,
+                "name": inventory_type.name,
+                "fa_name": inventory_type.fa_name,
+            }
+        strategy = {
+            "id": type_data["id"],
+            "code": type_data["code"],
+            "name": type_data["name"],
+        }
+        if hasattr(variant, "primary_category_id"):
+            category_id = variant.primary_category_id
+            category_name = variant.primary_category_name
+        else:
+            primary_category = min(
+                variant.product.categories.all(),
+                key=lambda category: category.id,
+                default=None,
+            )
+            category_id = primary_category.id if primary_category else None
+            category_name = primary_category.name if primary_category else None
         # min_stock is summed per scope by annotate_variant_summaries, so the
         # aggregate scope and a named business share one source of truth.
         min_stock = getattr(variant, "min_stock", 0) or 0
-        inv_type = self._detect_inventory_type(variant, business=business)
-        inventory_type = self._get_inventory_type(variant, business=business)
-        type_data = {
-            "id": inventory_type.id,
-            "code": inventory_type.code,
-            "name": inventory_type.name,
-            "fa_name": inventory_type.fa_name,
-        }
-        strategy = {
-            "id": inventory_type.id,
-            "code": inventory_type.code,
-            "name": inventory_type.name,
-        }
         return {
             "variant": variant.id,
             "sku": variant.sku,
             "product_id": variant.product_id,
             "product_name": variant.product.name,
-            "category_id": primary_category.id if primary_category else None,
-            "category_name": primary_category.name if primary_category else None,
+            "category_id": category_id,
+            "category_name": category_name,
             "inventory_type": type_data,
             "strategy": strategy,
             "total": variant.total_item_count,
@@ -335,6 +370,50 @@ class InventoryService:
                 0,
                 output_field=IntegerField(),
             ),
+        )
+
+    def annotate_inventory_types(self, queryset, business=None):
+        """Resolve each variant's inventory type in the list query.
+
+        Serialized variants are identified by live units rather than the
+        inventory row's type, matching ``_get_inventory_type``. Annotating both
+        pieces here keeps list serialization from paying two queries per row.
+        """
+        inventory_scope = Inventory.objects.all()
+        live_units = InventoryUnit.objects.filter(
+            inventory__variant_id=OuterRef("pk"),
+            state__in=LIVE_STATES,
+        )
+        if business is not None:
+            inventory_scope = inventory_scope.filter(business=business)
+            live_units = live_units.filter(inventory__business=business)
+        first_inventory_type = inventory_scope.filter(
+            variant_id=OuterRef("pk")
+        ).order_by("id").values("inventory_type_id")[:1]
+        queryset = queryset.annotate(
+            has_live_inventory_units=Exists(live_units),
+            first_inventory_type_id=Subquery(first_inventory_type),
+        ).annotate(
+            resolved_inventory_type_id=Case(
+                When(
+                    has_live_inventory_units=True,
+                    then=Value(SERIALIZED_INVENTORY_TYPE_ID),
+                ),
+                When(
+                    first_inventory_type_id__isnull=False,
+                    then=F("first_inventory_type_id"),
+                ),
+                default=Value(NORMAL_INVENTORY_TYPE_ID),
+                output_field=IntegerField(),
+            )
+        )
+        inventory_type = InventoryType.objects.filter(
+            id=OuterRef("resolved_inventory_type_id")
+        )
+        return queryset.annotate(
+            inventory_type_code=Subquery(inventory_type.values("code")[:1]),
+            inventory_type_name=Subquery(inventory_type.values("name")[:1]),
+            inventory_type_fa_name=Subquery(inventory_type.values("fa_name")[:1]),
         )
 
     def get_default_warehouse(self, *, business=None, lock=False):
@@ -751,9 +830,9 @@ class InventoryService:
             inventory__variant=variant,
             state__in=LIVE_STATES,
         ).exists():
-            return InventoryType.objects.get(id=2)
+            return InventoryType.objects.get(id=SERIALIZED_INVENTORY_TYPE_ID)
         if inventory is None:
-            return InventoryType.objects.get(id=1)
+            return InventoryType.objects.get(id=NORMAL_INVENTORY_TYPE_ID)
         return inventory.inventory_type
 
     def _detect_inventory_type(self, variant, business=None):

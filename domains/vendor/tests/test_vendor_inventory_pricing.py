@@ -1,7 +1,9 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -14,7 +16,13 @@ from domains.catalog.models import (
     ProductVariantStatus,
     ProductVariants,
 )
-from domains.inventory.models import Inventory, InventorySupply, Warehouse, WarehouseStatus
+from domains.inventory.models import (
+    Inventory,
+    InventorySupply,
+    InventoryUnit,
+    Warehouse,
+    WarehouseStatus,
+)
 from domains.location.models import City, Country, State
 from domains.marketplace.models import BusinessOffer
 from domains.vendor.enums.VendorStatusEnum import VendorStatusEnum
@@ -335,6 +343,47 @@ class VendorInventoryPricingTests(TestCase):
             [row["id"] for row in self._overview(has_reserved="false")["results"]],
             [self.variant.id],
         )
+
+    def test_inventory_overview_filters_by_strategy(self):
+        self._stock()
+        serialized = self._variant("OVW-SKU-SERIALIZED")
+        serialized_inventory = self._stock(variant=serialized)
+        serialized_inventory.inventory_type_id = 2
+        serialized_inventory.save(update_fields=["inventory_type"])
+        InventoryUnit.objects.create(
+            inventory=serialized_inventory,
+            state="in_stock",
+        )
+
+        self.assertEqual(
+            [row["id"] for row in self._overview(strategy="normal")["results"]],
+            [self.variant.id],
+        )
+        self.assertEqual(
+            [row["id"] for row in self._overview(strategy="serialized")["results"]],
+            [serialized.id],
+        )
+
+    def test_inventory_overview_query_count_is_constant_as_rows_grow(self):
+        self._stock()
+        request = self.factory.get("/vendor/inventory/overview")
+        force_authenticate(request, user=self.vendor)
+        with CaptureQueriesContext(connection) as single_query:
+            response = VendorInventoryOverviewView.as_view()(request)
+        self.assertEqual(response.status_code, 200, response.data)
+
+        for index in range(5):
+            variant = self._variant(f"OVW-SKU-GROW-{index}")
+            self._stock(variant=variant)
+
+        request = self.factory.get("/vendor/inventory/overview")
+        force_authenticate(request, user=self.vendor)
+        with CaptureQueriesContext(connection) as many_queries:
+            response = VendorInventoryOverviewView.as_view()(request)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["count"], 6)
+        self.assertEqual(len(many_queries), len(single_query))
+        self.assertLessEqual(len(many_queries), 20)
 
     def test_inventory_overview_summary_counts_the_filtered_set(self):
         self._stock()

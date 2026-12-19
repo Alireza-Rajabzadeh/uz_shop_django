@@ -1,3 +1,4 @@
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -42,10 +43,7 @@ from domains.marketplace.services import MarketplacePricingService
 from domains.packages.exceptions import require_capacity
 from domains.vendor.auth import VendorJWTAuthentication
 from domains.vendor.services.vendor_product_service import VendorProductService
-from domains.vendor.views.products import (
-    _category_subtree_ids,
-    _get_business_category_ids,
-)
+from domains.vendor.views.products import _get_business_category_ids
 
 
 
@@ -413,21 +411,13 @@ class VendorWarehouseDetailView(VendorInventoryAPIView):
 
 class VendorInventoryOverviewView(VendorInventoryAPIView):
     def get(self, request):
-        business = self._get_business(request)
+        # Resolve the business and its category subtree together so the
+        # expansion is not repeated.
+        business, category_ids = _get_business_category_ids(request.user)
         if not business:
-            return api_response(
-                data={
-                    "count": 0,
-                    "next": None,
-                    "previous": None,
-                    "results": [],
-                    "summary": {
-                        "total_stock": 0,
-                        "low_stock": 0,
-                        "out_of_stock": 0,
-                    },
-                }
-            )
+            from rest_framework.exceptions import NotFound
+
+            raise NotFound("Business profile not found.")
 
         search = request.query_params.get("search", "").strip()
         strategy = request.query_params.get("strategy", "").strip().lower()
@@ -442,17 +432,18 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
 
         # A business registers root categories while its variants hang off
         # products filed under any descendant, so the inventory scope is the
-        # whole subtree — the same scope the product list uses.
-        category_ids = _category_subtree_ids(
-            business.categories.values_list("category_id", flat=True)
-        )
+        # whole subtree — the same scope the product list uses. A product-id
+        # subquery avoids joining categories onto the row set (and the
+        # distinct() that join required).
         variants = inventory_service.search_variants(
             business=business,
             search=search or None,
             category=None,
         ).filter(
-            product__categories__id__in=category_ids
-        ).distinct().select_related(
+            product_id__in=Product.objects.filter(
+                categories__id__in=category_ids
+            ).values("id")
+        ).select_related(
             # Both statuses drive the storefront eligibility reported below,
             # so they ride along instead of costing a query per row.
             "product__status",
@@ -463,28 +454,60 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
         if sku:
             variants = variants.filter(sku__icontains=sku)
         if strategy in {"normal", "serialized"}:
-            variants = [
-                variant for variant in variants
-                if inventory_service._detect_inventory_type(variant, business=business) == strategy
-            ]
-        else:
-            variants = list(variants)
+            variants = variants.filter(inventory_type_code=strategy)
 
-        # A read tolerates a missing default warehouse: a business that has not
-        # been stocked yet has none, and its overview is then simply empty. The
-        # lookup is business-scoped so an unowned default cannot make it
-        # ambiguous.
-        default_warehouse = inventory_service.find_default_warehouse(business=business)
+        # The badge thresholds are the contract: nothing left at all is out,
+        # and five or fewer available units is low. The filters select exactly
+        # the rows the same badge labels, or a filtered list would contradict
+        # the status shown on it.
+        if stock_state == "out_of_stock":
+            variants = variants.filter(total_item_count=0)
+        elif stock_state == "low_stock":
+            variants = variants.filter(
+                total_item_count__gt=0, available_item_count__lte=5
+            )
+        elif stock_state == "in_stock":
+            variants = variants.filter(
+                total_item_count__gt=0, available_item_count__gt=5
+            )
+        if availability == "available":
+            variants = variants.filter(available_item_count__gt=0)
+        elif availability == "unavailable":
+            variants = variants.filter(available_item_count__lte=0)
+        if has_reserved == "true":
+            variants = variants.filter(reserved_item_count__gt=0)
+        elif has_reserved == "false":
+            variants = variants.filter(reserved_item_count__lte=0)
 
-        variant_ids = [variant.id for variant in variants]
+        # The summary is computed across the whole filtered set, so the panel's
+        # headline cards stay correct while the table shows one page at a time.
+        summary = variants.order_by().aggregate(
+            total_stock=Sum("total_item_count"),
+            low_stock=Count(
+                "id",
+                filter=Q(
+                    total_item_count__gt=0,
+                    available_item_count__lte=5,
+                ),
+            ),
+            out_of_stock=Count("id", filter=Q(total_item_count=0)),
+        )
+        summary["total_stock"] = summary["total_stock"] or 0
+
+        paginator = PageNumberPagination()
+        paginator.page_size_query_param = "page_size"
+        paginator.max_page_size = 100
+        page_variants = paginator.paginate_queryset(variants, request, view=self)
+
+        variant_ids = [variant.id for variant in page_variants]
         offers = {
-            o.variant_id: o
-            for o in BusinessOffer.objects.filter(
+            offer.variant_id: offer
+            for offer in BusinessOffer.objects.filter(
                 business=business, variant_id__in=variant_ids
             )
         }
 
-        product_ids = {v.product_id for v in variants}
+        product_ids = {v.product_id for v in page_variants}
         product_images = {}
         if product_ids:
             files = (
@@ -505,33 +528,11 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
                     except Exception:
                         product_images[pf.product_id] = None
 
-        def stock_filters_match(row):
-            # The badge thresholds are the contract: nothing left at all is out,
-            # and five or fewer available units is low. The filters must select
-            # exactly the rows the same badge labels, or a filtered list
-            # contradicts the status shown on it.
-            total = row["total_stock"]
-            available = row["available_stock"]
-            reserved = max(row["sellable_stock"] - available, 0)
-            if stock_state == "out_of_stock" and total != 0:
-                return False
-            if stock_state == "low_stock" and not (total > 0 and available <= 5):
-                return False
-            if stock_state == "in_stock" and not (total > 0 and available > 5):
-                return False
-            if availability == "available" and available <= 0:
-                return False
-            if availability == "unavailable" and available > 0:
-                return False
-            if has_reserved == "true" and reserved <= 0:
-                return False
-            if has_reserved == "false" and reserved > 0:
-                return False
-            return True
-
-        result = []
-        for v in variants:
-            overview = inventory_service.serialize_variant_overview(v, default_warehouse, business=business)
+        rows = []
+        for v in page_variants:
+            overview = inventory_service.serialize_variant_overview(
+                v, business=business
+            )
             offer = offers.get(v.id)
             discounted = variant_service.calculate_discounted_price(v, offer)
             selections = [
@@ -571,7 +572,7 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
             elif not offer.is_active:
                 storefront_blockers.append("offer_inactive")
 
-            row = {
+            rows.append({
                 "id": v.id,
                 "sku": v.sku,
                 "title": variant_title or v.sku,
@@ -592,32 +593,14 @@ class VendorInventoryOverviewView(VendorInventoryAPIView):
                 "offer_status": offer_status,
                 "storefront_visible": not storefront_blockers,
                 "storefront_blockers": storefront_blockers,
-            }
-            if stock_filters_match(row):
-                result.append(row)
+            })
 
-        # The summary is computed across the whole filtered set, so the panel's
-        # headline cards stay correct while the table shows one page at a time.
-        summary = {
-            "total_stock": sum(item["total_stock"] for item in result),
-            "low_stock": sum(
-                1
-                for item in result
-                if item["total_stock"] > 0 and item["available_stock"] <= 5
-            ),
-            "out_of_stock": sum(1 for item in result if item["total_stock"] == 0),
-        }
-
-        paginator = PageNumberPagination()
-        paginator.page_size_query_param = "page_size"
-        paginator.max_page_size = 100
-        page = paginator.paginate_queryset(result, request, view=self)
         return api_response(
             data={
                 "count": paginator.page.paginator.count,
                 "next": paginator.get_next_link(),
                 "previous": paginator.get_previous_link(),
-                "results": page,
+                "results": rows,
                 "summary": summary,
             }
         )
