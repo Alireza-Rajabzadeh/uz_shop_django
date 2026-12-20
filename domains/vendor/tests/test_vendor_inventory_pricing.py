@@ -24,10 +24,14 @@ from domains.inventory.models import (
     WarehouseStatus,
 )
 from domains.location.models import City, Country, State
-from domains.marketplace.models import BusinessOffer
+from domains.marketplace.models import BusinessOffer, OfferPriceHistory
 from domains.vendor.enums.VendorStatusEnum import VendorStatusEnum
 from domains.vendor.models import Vendor, VendorStatus
-from domains.vendor.views.inventory import VendorInventoryOverviewView, VendorVariantPricingView
+from domains.vendor.views.inventory import (
+    VendorInventoryOverviewView,
+    VendorVariantPricingHistoryView,
+    VendorVariantPricingView,
+)
 from domains.vendor.views.products import VendorProductVariantDetailView
 
 
@@ -804,3 +808,57 @@ class VendorInventoryPricingTests(TestCase):
         self.assertEqual(row["selections"][0]["option_name"], "قرمز")
         self.assertEqual(row["selections"][0]["info"], "#FF0000")
 
+    def test_pricing_history_filters_by_date_range(self):
+        """The history endpoint only returns rows inside the requested window."""
+        offer = BusinessOffer.objects.create(
+            business=self.business,
+            variant=self.variant,
+            price=Decimal("500.00"),
+        )
+        now = timezone.now()
+        rows = []
+        for days_ago, price in ((40, "100.00"), (10, "200.00"), (1, "300.00")):
+            row = OfferPriceHistory.objects.create(
+                offer=offer,
+                business=self.business,
+                variant=self.variant,
+                old_price=Decimal("0.00"),
+                new_price=Decimal(price),
+            )
+            OfferPriceHistory.objects.filter(pk=row.pk).update(
+                created_at=now - timedelta(days=days_ago)
+            )
+            rows.append(row)
+
+        start_date = (now - timedelta(days=30)).date().isoformat()
+        end_date = now.date().isoformat()
+        request = self.factory.get(
+            f"/vendor/variants/{self.variant.id}/pricing/history"
+            f"?start_date={start_date}&end_date={end_date}"
+        )
+        force_authenticate(request, user=self.vendor)
+        response = VendorVariantPricingHistoryView.as_view()(
+            request, variant_id=self.variant.id
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        returned_ids = {item["id"] for item in response.data["data"]}
+        self.assertEqual(returned_ids, {rows[1].id, rows[2].id})
+
+    def test_pricing_history_rejects_reversed_date_range(self):
+        offer = BusinessOffer.objects.create(
+            business=self.business,
+            variant=self.variant,
+            price=Decimal("500.00"),
+        )
+        request = self.factory.get(
+            f"/vendor/variants/{self.variant.id}/pricing/history"
+            "?start_date=2026-12-20&end_date=2026-12-01"
+        )
+        force_authenticate(request, user=self.vendor)
+        response = VendorVariantPricingHistoryView.as_view()(
+            request, variant_id=self.variant.id
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("end_date", response.data["errors"])

@@ -38,7 +38,10 @@ from domains.location.api.options import (
     CityOptionSerializer,
 )
 from domains.location.models import City, Country, State
-from domains.marketplace.api.serializers import OfferPriceHistorySerializer
+from domains.marketplace.api.serializers import (
+    OfferPriceHistoryQuerySerializer,
+    OfferPriceHistorySerializer,
+)
 from domains.marketplace.models import BusinessOffer
 from domains.marketplace.models.offer_price_history import SOURCE_VENDOR
 from domains.marketplace.services import MarketplacePricingService
@@ -159,7 +162,15 @@ class VendorVariantPricingHistoryView(VendorInventoryAPIView):
     def get(self, request, variant_id):
         business, category_ids = self._get_business_context(request)
         variant = self._get_vendor_variant(variant_id, business, category_ids)
-        history = MarketplacePricingService.get_price_history(variant, business=business)
+        query = OfferPriceHistoryQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        history = MarketplacePricingService.get_price_history(
+            variant,
+            business=business,
+            limit=None,
+            start_date=query.validated_data.get("start_date"),
+            end_date=query.validated_data.get("end_date"),
+        )
         return api_response(
             data=OfferPriceHistorySerializer(history, many=True).data
         )

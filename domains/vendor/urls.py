@@ -163,7 +163,7 @@ urlpatterns = [
     path("products/<int:id>", VendorProductDetailView.as_view()),
     path("products/<int:product_id>/variants", VendorProductVariantListCreateView.as_view()),
     path("products/<int:product_id>/variant-form-options", VendorProductVariantFormOptionsView.as_view()),
-    path("products/<int:product_id>/detail-definitions", VendorProductDetailDefinitionsView.as_view()),
+    path("products/detail-definitions", VendorProductDetailDefinitionsView.as_view()),
     # Product submissions: vendor drafts staged for admin confirmation
     path("product-submissions", VendorProductSubmissionListView.as_view()),
     path(

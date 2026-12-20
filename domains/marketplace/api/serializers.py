@@ -1,3 +1,4 @@
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from domains.order.serializers import (
@@ -73,6 +74,22 @@ class BusinessOfferSerializer(serializers.ModelSerializer):
             )
         except MarketplacePricingService.ValidationError as exc:
             raise serializers.ValidationError(exc.errors) from exc
+        return attrs
+
+
+class OfferPriceHistoryQuerySerializer(serializers.Serializer):
+    """Optional inclusive date window for a variant's offer price history."""
+
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        start_date = attrs.get("start_date")
+        end_date = attrs.get("end_date")
+        if start_date and end_date and start_date > end_date:
+            raise serializers.ValidationError(
+                {"end_date": _("End date must be on or after the start date.")}
+            )
         return attrs
 
 

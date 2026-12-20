@@ -189,8 +189,22 @@ class MarketplacePricingService:
         return offer
 
     @classmethod
-    def get_price_history(cls, variant, business=None, limit=50):
+    def get_price_history(
+        cls,
+        variant,
+        business=None,
+        limit=50,
+        start_date=None,
+        end_date=None,
+    ):
         history = OfferPriceHistory.objects.filter(variant=variant)
         if business is not None:
             history = history.filter(business=business)
-        return list(history.select_related("offer")[:limit])
+        if start_date is not None:
+            history = history.filter(created_at__date__gte=start_date)
+        if end_date is not None:
+            history = history.filter(created_at__date__lte=end_date)
+        rows = history.select_related("offer")
+        if limit is not None:
+            rows = rows[:limit]
+        return list(rows)
