@@ -83,3 +83,7 @@ Storefront supports two contexts:
 - **Caching:** Follow existing caching conventions (`CacheService` / Redis public vs. private caches) with clear cache invalidation strategies and explicit TTLs.
 - **Clean & Minimal:** Keep code modular and maintainable. Avoid premature abstractions or empty placeholder files without clear architectural purpose.
 - **Testing:** Write comprehensive automated tests for all views, serializers, and services.
+
+## Implemented Surface
+
+Customer-facing storefront endpoints live in `domains/storefront/` and are mounted at `/api/storefront/` and `/api/v1/storefront/`. They expose layout, page delivery, taxonomy, product search/detail/quick-view, and variant offers, composing existing Catalog, Inventory, Marketplace, Content, Business, and Files services. Preserve tenant/business scoping and keep storefront payloads separate from administrative catalog serializers. Reviews/ratings and customer token refresh or revocation endpoints are not implemented yet.
