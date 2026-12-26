@@ -9,7 +9,7 @@ from django.test import TestCase
 from rest_framework.test import APITestCase
 
 from core.management.seeders.configs.packages import PackagesSeeder
-from domains.business.api.serializers import (
+from domains.business.serializers import (
     BusinessProfileSerializer,
     PublicBusinessProfileSerializer,
 )

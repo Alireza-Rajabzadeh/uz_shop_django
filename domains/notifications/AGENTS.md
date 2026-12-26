@@ -2,6 +2,10 @@
 
 Follow the backend instructions in `../../AGENTS.md`.
 
+## Role
+
+Provider-neutral notification records and their asynchronous delivery (currently SMS).
+
 ## Notifications
 
 Notifications are provider-neutral audit records delivered asynchronously through Celery.

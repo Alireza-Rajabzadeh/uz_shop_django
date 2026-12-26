@@ -1,8 +1,8 @@
-# UzShop Backend
+# Marketplace Backend
 
 ## Purpose
 
-Django REST API for UzShop's admin, customer, and vendor applications. Business code is organized by domain, with services handling workflows and shared infrastructure under `core/`.
+Django REST API for Marketplace's admin, customer, and vendor applications. Business code is organized by domain, with services handling domain-specific operations and shared infrastructure under `core/`.
 
 This directory is a Git submodule and a separate repository. Commit backend changes here before updating the parent repository's submodule pointer. Preserve unrelated changes in a dirty worktree.
 
@@ -22,22 +22,22 @@ This directory is a Git submodule and a separate repository. Commit backend chan
 
 Run directly from `back/`:
 
-| Command | Purpose |
-|---|---|
-| `pip install -r requirements.txt` | Install dependencies |
-| `python manage.py runserver` | Start Django locally |
-| `python manage.py check` | Run system checks |
-| `python manage.py migrate` | Apply migrations |
-| `python manage.py makemigrations` | Generate migrations |
-| `python manage.py seed` | Seed development/reference data |
-| `python manage.py seed_categories` | Load the canonical category taxonomy |
-| `python manage.py seed_vendor_marketplace --vendors 100` | Generate the opt-in development marketplace sample |
-| `python manage.py seed_business_payment_channels` | Backfill business payment channels for existing businesses |
-| `python manage.py purge_changed_type_units --older-than-days 90` | Purge expired `changed_type` inventory units |
-| `python manage.py test` | Run all tests |
-| `python manage.py test domains.customer.tests` | Run a focused suite |
-| `python manage.py makemessages -l fa -l en` | Update translations |
-| `python manage.py compilemessages` | Compile translations |
+| Command                                                          | Purpose                                                    |
+| ---------------------------------------------------------------- | ---------------------------------------------------------- |
+| `pip install -r requirements.txt`                                | Install dependencies                                       |
+| `python manage.py runserver`                                     | Start Django locally                                       |
+| `python manage.py check`                                         | Run system checks                                          |
+| `python manage.py migrate`                                       | Apply migrations                                           |
+| `python manage.py makemigrations`                                | Generate migrations                                        |
+| `python manage.py seed`                                          | Seed development/reference data                            |
+| `python manage.py seed_categories`                               | Load the canonical category taxonomy                       |
+| `python manage.py seed_vendor_marketplace --vendors 100`         | Generate the opt-in development marketplace sample         |
+| `python manage.py seed_business_payment_channels`                | Backfill business payment channels for existing businesses |
+| `python manage.py purge_changed_type_units --older-than-days 90` | Purge expired `changed_type` inventory units               |
+| `python manage.py test`                                          | Run all tests                                              |
+| `python manage.py test domains.customer.tests`                   | Run a focused suite                                        |
+| `python manage.py makemessages -l fa -l en`                      | Update translations                                        |
+| `python manage.py compilemessages`                               | Compile translations                                       |
 
 From the workspace root, prefer the running stack when dependencies are needed:
 
@@ -70,58 +70,54 @@ Keep domain behavior in its owning domain. Shared infrastructure belongs in `cor
 
 ## Project Knowledge
 
-`project-knowledge/` holds project-wide reference material. Consult the relevant document before changing backend code:
+`project-knowledge/` contains the authoritative project-wide architecture, domain, and database references.
 
-- `project-knowledge/ARCHITECTURE.md` — high-level backend architecture, major components, and how they fit together: code organization, the service layer, and where new code belongs.
+**Before making backend code changes, read the relevant project-knowledge documents and follow their rules and conventions.**
+
+- `project-knowledge/ARCHITECTURE.md` — the authoritative reference for backend architecture, code organization, architectural layers, responsibilities, boundaries, and implementation conventions.
 - `project-knowledge/DOMAIN-MAP.md` — overview of the project's domains and their responsibilities.
-- `project-knowledge/DATABASE.md` — overview of database models and how they are organized by domain.
+- `project-knowledge/DATABASE.md` — overview of database models, how they are organized by domain, and cross-domain persistence rules.
+- `project-knowledge/TODO.md` — known design gaps that are deliberately deferred; read before assuming a gap is an oversight.
 
-These documents describe project-wide knowledge. Domain-specific implementation details belong in the domain `AGENTS.md` files, not here. Keep the references concise and update them when the structure, domains, or models change.
+These documents are not merely descriptive references. They must be kept in sync with the actual project.
+
+When a change affects documented project knowledge, update the corresponding document as part of the same task:
+
+- Update `ARCHITECTURE.md` when architecture, code organization, layer responsibilities, or architectural boundaries change.
+- Update `DOMAIN-MAP.md` when domain responsibilities, ownership, or domain boundaries change.
+- Update `DATABASE.md` when models, relationships, database organization, or important persisted constraints change.
+
+Domain-specific implementation details belong in the relevant domain's `AGENTS.md` file. Keep project-wide references focused on project-wide knowledge.
+
+Do not make assumptions or introduce new architectural patterns, abstractions, dependencies, or cross-domain relationships that conflict with these documents.
+
+If an architectural or structural decision cannot be determined confidently from the documented rules, or multiple valid interpretations exist, stop and ask for clarification and approval before proceeding.
 
 ## Domain Knowledge
 
-Domain-specific technical documentation, business rules, workflows, and implementation constraints live in the `AGENTS.md` file inside each domain directory under `domains/`. Before working on a domain, read its `AGENTS.md` (when present) together with `project-knowledge/DOMAIN-MAP.md`.
+Domain-specific technical documentation, business rules, workflows, and implementation constraints live in the `AGENTS.md` file inside each domain directory under `domains/`. Every domain has one.
+
+Before working on a domain:
+
+1. Read `project-knowledge/DOMAIN-MAP.md`.
+2. Read the domain's `AGENTS.md`.
+3. Consult the relevant project-wide knowledge documents.
+
+When adding a new domain, create its `AGENTS.md` (role, structure, routes, invariants, constraints) and add the domain to `project-knowledge/DOMAIN-MAP.md` and `project-knowledge/DATABASE.md` in the same task.
 
 The domain `AGENTS.md` files are the authority for their domain's implementation details. Do not duplicate that knowledge in this root file.
 
+When a change affects a domain's documented responsibilities, business rules, workflows, or implementation constraints, update that domain's `AGENTS.md` as part of the same task.
+
 ## Design Boundaries
 
-Use this direction for new work:
+Follow the architecture, layer responsibilities, domain boundaries, and implementation conventions defined in `project-knowledge/ARCHITECTURE.md`.
 
-```text
-Request -> View -> Serializer -> Domain Service -> Model / Infrastructure
-```
+This document is the authoritative reference for architectural decisions. Read and follow it before introducing or modifying architectural components.
 
-Views:
+Do not duplicate its detailed architectural rules in this file.
 
-- Authenticate and authorize.
-- Validate HTTP input through serializers.
-- Call domain services.
-- Paginate and return the standard response envelope.
-
-Serializers:
-
-- Validate request shape and represent responses.
-- Avoid multi-model workflows and cross-domain mutations.
-
-Services:
-
-- Own reusable rules, queries, normalization, and multi-step workflows.
-- Use `transaction.atomic()` when changes must commit together.
-- Accept domain values and objects, not DRF `Request` or `Response` instances.
-- Call another domain's public service instead of mutating its models directly.
-
-Models and the database:
-
-- Enforce invariants that must hold for every caller.
-- Keep HTTP concerns out of models.
-
-Do not add abstraction around trivial ORM operations unless it protects a rule or creates a meaningful domain boundary. Some older code does not fully follow these layers; improve it locally rather than copying the exception.
-
-Shared cross-domain rules:
-
-- The Files domain owns object lifecycle; Catalog owns product-file relationships.
-- Preserve database constraints, row locking, and atomic replacement workflows when changing aggregate writes.
+If an implementation decision is unclear or cannot be confidently resolved using the documented architecture, ask for clarification and approval before proceeding. Do not invent architectural rules or make assumptions that could introduce inconsistent patterns.
 
 ## API Conventions
 

@@ -2,6 +2,10 @@
 
 Follow the backend instructions in `../../AGENTS.md`.
 
+## Role
+
+Stock and costing per business: warehouses, units and quantities, supplies, transfers, pricing configuration, and price history.
+
 ## Inventory Rules
 
 - Use Inventory services for stock mutations and strategy-specific rules.

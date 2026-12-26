@@ -1,10 +1,12 @@
 # Storefront Domain
 
+Follow the backend instructions in `../../AGENTS.md`.
+
 ## Purpose
 
 Storefront is responsible for exposing and composing customer-facing data for platform and business storefronts.
 
-It acts as the customer-facing presentation layer of Charchu's backend.
+It acts as the customer-facing presentation layer of the marketplace backend.
 
 ## Responsibilities
 

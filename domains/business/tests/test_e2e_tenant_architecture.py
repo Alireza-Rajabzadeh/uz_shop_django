@@ -273,9 +273,8 @@ class E2EBusinessSubdomainManagementTests(BaseE2ETenantSetup):
             )
 
     def test_reserved_subdomains_cannot_be_registered(self):
-        from rest_framework.exceptions import ValidationError
         for reserved in ("admin", "api", "www", "vendor", "dashboard", "client"):
-            with self.assertRaises(ValidationError):
+            with self.assertRaises(BusinessSubdomainService.ValidationError):
                 BusinessSubdomainService.change_subdomain(
                     business=self.business_delta,
                     new_subdomain=reserved,

@@ -1,17 +1,25 @@
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from core.responses import api_response
-from domains.business.models import BusinessCategory, BusinessPhone, BusinessProfile, BusinessSocialLink, BusinessWorkingDay
+from domains.business.models import BusinessPhone, BusinessProfile, BusinessSocialLink, BusinessWorkingDay
+from domains.business.services.business_category_service import (
+    BusinessCategoryService,
+)
+from domains.business.services.business_contact_service import (
+    BusinessContactService,
+)
 from domains.business.services.business_onboarding_service import (
     BusinessOnboardingService,
 )
-from domains.business.services.business_service import BusinessService
+from domains.business.services.business_profile_service import (
+    BusinessProfileService,
+)
 from domains.business.services.business_service_mode_service import (
     BusinessServiceModeService,
 )
@@ -21,6 +29,10 @@ from domains.business.services.business_shipment_service import (
 from domains.business.services.business_subdomain_service import (
     BusinessSubdomainService,
 )
+from domains.business.services.business_working_day_service import (
+    BusinessWorkingDayService,
+)
+from domains.catalog.models import Category
 from domains.shipment.models import ShipmentMethod, ShipmentPricingMethod
 from domains.shipment.services import ShipmentPricingService
 from domains.vendor.auth import VendorJWTAuthentication
@@ -44,7 +56,7 @@ from ..serializers.business import (
     VendorSubdomainChangeSerializer,
     VendorSubdomainCheckQuerySerializer,
 )
-from domains.business.api.serializers import (
+from domains.business.serializers import (
     BusinessCategorySerializer,
     BusinessCategoryUpsertSerializer,
     BusinessChargeSerializer,
@@ -58,12 +70,12 @@ from domains.packages.permissions import RequiresShopOrders
 
 
 def _get_business(request):
-    vendor_business = BusinessProfile.objects.filter(vendor=request.user).first()
-    tenant_business = getattr(request, "business", None)
-    if tenant_business is not None:
-        if not vendor_business or vendor_business.id != tenant_business.id:
-            raise NotFound(_("Business profile not found."))
-    return vendor_business
+    try:
+        return BusinessProfileService.for_vendor(
+            request.user, tenant=getattr(request, "business", None)
+        )
+    except BusinessProfileService.TenantMismatch as exc:
+        raise NotFound(str(exc)) from exc
 
 
 def _activity_summary(business):
@@ -90,26 +102,10 @@ def _activity_summary(business):
 
 
 def _dashboard_categories(business):
-    """The categories this shop sells under, in the shape the badges already read.
-
-    Registrations are always root categories, so `selected` is the whole answer
-    here and the browse list never has to be walked to build it.
-    """
-    configurations = (
-        BusinessService.profile_categories(business).order_by("category__name")
-    )
-    rows = [
-        {
-            "id": configuration.category_id,
-            "name": configuration.category.name,
-            "fa_name": configuration.category.fa_name,
-            "slug": configuration.category.slug,
-            "has_children": configuration.category.children.exists(),
-            "selected": True,
-        }
-        for configuration in configurations
-    ]
-    return CategoryBrowseSerializer(rows, many=True).data
+    """The categories this shop sells under, in the shape the badges already read."""
+    return CategoryBrowseSerializer(
+        BusinessCategoryService.shop_categories(business), many=True
+    ).data
 
 
 def _business_settings(business):
@@ -131,7 +127,7 @@ def _business_settings(business):
     return {
         "categories": _dashboard_categories(business),
         "service_modes": VendorBusinessServiceModeSerializer(
-            BusinessService.public_service_mode_configurations().filter(
+            BusinessProfileService.public_service_mode_configurations().filter(
                 business_profile=business
             ),
             many=True,
@@ -269,7 +265,6 @@ class VendorBusinessSocialLinkReorderView(APIView):
     authentication_classes = [VendorJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
-    @transaction.atomic
     def patch(self, request):
         business = _get_business(request)
         if not business:
@@ -277,29 +272,15 @@ class VendorBusinessSocialLinkReorderView(APIView):
 
         serializer = VendorSocialLinkReorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        ordered_ids = serializer.validated_data["social_links"]
 
-        links = list(
-            BusinessSocialLink.objects.select_for_update(of=("self",))
-            .filter(business=business)
-            .order_by("position", "id")
-        )
-        existing_ids = {link.id for link in links}
-
-        if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != existing_ids:
-            return api_response(
-                False,
-                "Provide every social link exactly once.",
-                status_code=400,
+        try:
+            BusinessContactService.reorder(
+                BusinessSocialLink,
+                business,
+                serializer.validated_data["social_links"],
             )
-
-        by_id = {link.id: link for link in links}
-        ordered = [by_id[link_id] for link_id in ordered_ids]
-        updated_at = timezone.now()
-        for position, link in enumerate(ordered):
-            link.position = position
-            link.updated_at = updated_at
-        BusinessSocialLink.objects.bulk_update(ordered, ["position", "updated_at"])
+        except BusinessContactService.ValidationError as exc:
+            return api_response(False, str(exc.errors), status_code=400)
 
         links_qs = BusinessSocialLink.objects.filter(business=business).select_related(
             "social_media", "icon__file__status"
@@ -315,7 +296,6 @@ class VendorBusinessPhoneReorderView(APIView):
     authentication_classes = [VendorJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
-    @transaction.atomic
     def patch(self, request):
         business = _get_business(request)
         if not business:
@@ -323,29 +303,15 @@ class VendorBusinessPhoneReorderView(APIView):
 
         serializer = VendorPhoneReorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        ordered_ids = serializer.validated_data["phones"]
 
-        phones = list(
-            BusinessPhone.objects.select_for_update(of=("self",))
-            .filter(business=business)
-            .order_by("position", "id")
-        )
-        existing_ids = {phone.id for phone in phones}
-
-        if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != existing_ids:
-            return api_response(
-                False,
-                "Provide every phone exactly once.",
-                status_code=400,
+        try:
+            BusinessContactService.reorder(
+                BusinessPhone,
+                business,
+                serializer.validated_data["phones"],
             )
-
-        by_id = {phone.id: phone for phone in phones}
-        ordered = [by_id[phone_id] for phone_id in ordered_ids]
-        updated_at = timezone.now()
-        for position, phone in enumerate(ordered):
-            phone.position = position
-            phone.updated_at = updated_at
-        BusinessPhone.objects.bulk_update(ordered, ["position", "updated_at"])
+        except BusinessContactService.ValidationError as exc:
+            return api_response(False, str(exc.errors), status_code=400)
 
         phones_qs = BusinessPhone.objects.filter(business=business)
         return api_response(
@@ -363,7 +329,7 @@ class VendorBusinessWorkingDayListCreateView(APIView):
         business = _get_business(request)
         if not business:
             return api_response(data=[])
-        days = BusinessWorkingDay.objects.filter(vendor=request.user)
+        days = BusinessWorkingDayService.list_for_vendor(request.user)
         return api_response(data=VendorBusinessWorkingDaySerializer(days, many=True).data)
 
     def post(self, request):
@@ -380,7 +346,6 @@ class VendorBusinessWorkingDayUpsertView(APIView):
     authentication_classes = [VendorJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
-    @transaction.atomic
     def patch(self, request):
         business = _get_business(request)
         if not business:
@@ -388,30 +353,10 @@ class VendorBusinessWorkingDayUpsertView(APIView):
 
         serializer = VendorBusinessWorkingDayUpsertSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
 
-        day, _created = BusinessWorkingDay.objects.select_for_update().get_or_create(
-            vendor=request.user,
-            weekday=data["weekday"],
-            defaults={
-                "is_open": data["is_open"],
-                "opens_at": data.get("opens_at"),
-                "closes_at": data.get("closes_at"),
-                "second_opens_at": data.get("second_opens_at"),
-                "second_closes_at": data.get("second_closes_at"),
-                "description": data.get("description", ""),
-            },
-        )
-        if not _created:
-            day.is_open = data["is_open"]
-            day.opens_at = data.get("opens_at")
-            day.closes_at = data.get("closes_at")
-            day.second_opens_at = data.get("second_opens_at")
-            day.second_closes_at = data.get("second_closes_at")
-            day.description = data.get("description", "")
-            day.save()
+        BusinessWorkingDayService.upsert(request.user, **serializer.validated_data)
 
-        days = BusinessWorkingDay.objects.filter(vendor=request.user)
+        days = BusinessWorkingDayService.list_for_vendor(request.user)
         return api_response(
             data=VendorBusinessWorkingDaySerializer(days, many=True).data,
         )
@@ -444,7 +389,9 @@ class VendorBusinessDashboardView(APIView):
 
     def get(self, request):
         profile = _get_business(request)
-        working_days = BusinessWorkingDay.objects.filter(vendor=request.user).order_by("weekday") if profile else []
+        working_days = (
+            BusinessWorkingDayService.list_for_vendor(request.user) if profile else []
+        )
         return api_response(data={
             "profile": VendorBusinessProfileSerializer(profile).data if profile else None,
             "working_days": VendorBusinessWorkingDaySerializer(working_days, many=True).data,
@@ -478,9 +425,7 @@ class VendorBusinessOverviewView(APIView):
             .select_related("social_media", "icon__file__status")
             .order_by("position")
         )
-        working_days = BusinessWorkingDay.objects.filter(
-            vendor=request.user
-        ).order_by("weekday")
+        working_days = BusinessWorkingDayService.list_for_vendor(request.user)
 
         return api_response(
             data={
@@ -509,9 +454,6 @@ class VendorBusinessCategoryView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from django.db.models import Exists, OuterRef, Q
-        from domains.catalog.models import Category
-
         business = _get_business(request)
         parent_id = request.query_params.get("parent")
 
@@ -520,33 +462,10 @@ class VendorBusinessCategoryView(APIView):
                 parent_id = int(parent_id)
             except (TypeError, ValueError):
                 return api_response(False, "Invalid parent id.", status_code=400)
-            queryset = Category.objects.filter(parent_id=parent_id)
-        else:
-            queryset = Category.objects.filter(parent__isnull=True)
 
-        queryset = queryset.order_by("name")
+        rows = BusinessCategoryService.browse(business, parent_id=parent_id)
+        return api_response(data=CategoryBrowseSerializer(rows, many=True).data)
 
-        selected_ids = set()
-        if business:
-            selected_ids = set(
-                BusinessCategory.objects.filter(business=business)
-                .values_list("category_id", flat=True)
-            )
-
-        categories = []
-        for cat in queryset:
-            categories.append({
-                "id": cat.id,
-                "name": cat.name,
-                "fa_name": cat.fa_name,
-                "slug": cat.slug,
-                "has_children": cat.children.exists(),
-                "selected": cat.id in selected_ids,
-            })
-
-        return api_response(data=CategoryBrowseSerializer(categories, many=True).data)
-
-    @transaction.atomic
     def put(self, request):
         business = _get_business(request)
         if not business:
@@ -558,7 +477,7 @@ class VendorBusinessCategoryView(APIView):
 
         # Registration is root-only; the service folds any id the caller sends
         # so a registration can never drift below the root the picker reads.
-        categories = BusinessService.replace_profile_categories(
+        categories = BusinessCategoryService.replace_profile_categories(
             business, category_ids
         )
         return api_response(data=BusinessCategorySerializer(categories, many=True).data)
@@ -569,9 +488,6 @@ class VendorCategorySearchView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from django.db.models import Q
-        from domains.catalog.models import Category
-
         q = request.query_params.get("q", "").strip()
         if not q:
             return api_response(data=[])
@@ -829,11 +745,14 @@ class VendorBusinessSubdomainView(APIView):
         new_subdomain = serializer.validated_data["subdomain"]
         confirmed = serializer.validated_data["confirmed"]
 
-        new_active = BusinessSubdomainService.change_subdomain(
-            business=business,
-            new_subdomain=new_subdomain,
-            confirmed=confirmed,
-        )
+        try:
+            new_active = BusinessSubdomainService.change_subdomain(
+                business=business,
+                new_subdomain=new_subdomain,
+                confirmed=confirmed,
+            )
+        except BusinessSubdomainService.ValidationError as exc:
+            raise ValidationError(exc.errors) from exc
 
         return api_response(
             data=VendorBusinessSubdomainSerializer(new_active).data,

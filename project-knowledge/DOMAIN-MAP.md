@@ -28,3 +28,22 @@ All existing backend domains under `domains/`, with their general responsibility
 | `vendor` | Vendor accounts, authentication, and vendor-facing APIs for business, product, inventory, order, and loyalty features. |
 | `vendors_club` | Vendor loyalty activities, point transaction types, memberships, and the points ledger. |
 | `wishlist` | Customer wishlist records and related operations. |
+
+## Domain Pairings
+
+Some responsibilities exist twice: once platform-owned, once scoped to a `BusinessProfile`. The two domains are always separate packages with separate tables and separate routes; neither subclasses nor replaces the other.
+
+| Platform-owned | Business-scoped | Rule |
+|---|---|---|
+| `content` | `business_content` | `content` rows have no `business` FK and belong to the shared platform storefront. `business_content` rows require a business, and slugs are unique per business. |
+| `payments` | `business_payments` | `payments` holds the shop's platform payment configuration. `business_payments` holds a business's own methods, channels, payments, and documents. Neither subclasses nor replaces the other. |
+
+## Shared Foundations
+
+- `order` and `marketplace` run parallel order flows over separate tables. `domains/order` hosts the shared base services (`BaseOrderService`, `BaseReturnRequestService`); `domains/marketplace` extends them for business-scoped orders. The dependency is one-way: `marketplace` imports from `order`, never the reverse.
+- `domains/cart` hosts the shared basket and checkout machinery (`BaseCartService`, `BaseCheckoutService`) used by both the shop cart and the marketplace cart.
+- `banks` and `shipment` expose services only. Other domains consume them through `services/`; they mount no API routes today.
+
+## Domain Detail
+
+Domain-specific technical detail is not recorded here. Read the domain's `AGENTS.md` before changing that domain.

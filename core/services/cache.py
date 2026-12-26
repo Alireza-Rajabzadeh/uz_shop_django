@@ -58,6 +58,24 @@ class CacheService:
             return False
         return True
 
+    def delete_public_pattern(self, pattern):
+        """Delete every public key matching a glob, without blocking Redis.
+
+        For the rare case where a caller cannot name the keys it must drop,
+        such as a family of per-tenant entries. Keys are scanned in batches
+        rather than read with ``KEYS``, so a large cache does not stall the
+        server.
+        """
+        try:
+            cache_pattern = self._cache_key(settings.CACHE_PUBLIC_PREFIX, pattern)
+            keys = list(self.connection.scan_iter(match=cache_pattern, count=100))
+            if keys:
+                self.connection.delete(*keys)
+        except Exception:
+            logger.warning("Cache pattern delete failed.", exc_info=True)
+            return False
+        return True
+
     def get_or_set_public(self, key, builder, ttl=None):
         """Read a public key, rebuilding it once across concurrent misses.
 

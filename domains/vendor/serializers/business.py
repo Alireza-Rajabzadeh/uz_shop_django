@@ -13,6 +13,9 @@ from domains.business.models import (
     SocialMedia,
     SocialMediaIcon,
 )
+from domains.business.services.business_working_day_service import (
+    BusinessWorkingDayService,
+)
 from domains.files.models import File
 from domains.files.services import FileService
 from domains.location.models import City, State
@@ -297,16 +300,10 @@ class VendorBusinessWorkingDaySerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         values = {name: attrs.get(name, getattr(self.instance, name, None)) for name in ("is_open", "opens_at", "closes_at", "second_opens_at", "second_closes_at")}
-        first = (values["opens_at"], values["closes_at"])
-        second = (values["second_opens_at"], values["second_closes_at"])
-        if values["is_open"] and (None in first or first[0] >= first[1]):
-            raise serializers.ValidationError("Open days require opens_at before closes_at.")
-        if not values["is_open"] and any(first + second):
-            raise serializers.ValidationError("Closed days cannot have time intervals.")
-        if (second[0] is None) != (second[1] is None):
-            raise serializers.ValidationError("Both second interval times are required.")
-        if second[0] is not None and (second[0] >= second[1] or second[0] < first[1]):
-            raise serializers.ValidationError("Second interval must be ordered and cannot overlap the first.")
+        try:
+            BusinessWorkingDayService.validate_intervals(values)
+        except BusinessWorkingDayService.ValidationError as exc:
+            raise serializers.ValidationError(exc.errors) from exc
         return attrs
 
 
@@ -320,19 +317,10 @@ class VendorBusinessWorkingDayUpsertSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
-        is_open = attrs["is_open"]
-        opens_at = attrs.get("opens_at")
-        closes_at = attrs.get("closes_at")
-        second_opens_at = attrs.get("second_opens_at")
-        second_closes_at = attrs.get("second_closes_at")
-        if is_open and (opens_at is None or closes_at is None or opens_at >= closes_at):
-            raise serializers.ValidationError("Open days require opens_at before closes_at.")
-        if not is_open and any([opens_at, closes_at, second_opens_at, second_closes_at]):
-            raise serializers.ValidationError("Closed days cannot have time intervals.")
-        if (second_opens_at is None) != (second_closes_at is None):
-            raise serializers.ValidationError("Both second interval times are required.")
-        if second_opens_at is not None and (second_opens_at >= second_closes_at or second_opens_at < closes_at):
-            raise serializers.ValidationError("Second interval must be ordered and cannot overlap the first.")
+        try:
+            BusinessWorkingDayService.validate_intervals(attrs)
+        except BusinessWorkingDayService.ValidationError as exc:
+            raise serializers.ValidationError(exc.errors) from exc
         return attrs
 
 

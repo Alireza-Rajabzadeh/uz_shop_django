@@ -55,7 +55,7 @@ class StorefrontLayoutService:
 
     def _get_business_data(self, business):
         try:
-            from domains.business.api.serializers import (
+            from domains.business.serializers import (
                 PublicBusinessCategorySerializer,
                 PublicBusinessPhoneSerializer,
                 PublicBusinessProfileSerializer,

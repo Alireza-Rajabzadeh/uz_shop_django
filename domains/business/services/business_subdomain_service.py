@@ -3,9 +3,10 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
 
+from core.utils import to_slug
 from domains.business.enums import BusinessSubdomainEnum
+from domains.business.enums.BusinessStatusEnum import BusinessStatusEnum
 from domains.business.models import (
     BusinessProfile,
     BusinessSubdomain,
@@ -23,6 +24,56 @@ class BusinessSubdomainService:
     FIRST_CHANGE_COOLDOWN_DAYS = 30
     SUBSEQUENT_CHANGE_COOLDOWN_DAYS = 90
 
+    class ValidationError(Exception):
+        def __init__(self, errors):
+            self.errors = errors
+            super().__init__(str(errors))
+
+    @classmethod
+    def resolve_business(cls, slug: str):
+        """Resolve the active BusinessProfile by its subdomain, slug, or business_name.
+
+        Prioritizes the authoritative `BusinessSubdomain` model (handling ACTIVE and
+        REDIRECT historical subdomains), while gracefully falling back to
+        case-insensitive `business_name`. Only active businesses are resolved.
+        """
+        if not slug or not slug.strip():
+            return None
+
+        slug = slug.strip().lower()
+        active_status = BusinessStatusEnum.ACTIVE.value
+
+        subdomain_record = (
+            BusinessSubdomain.objects.filter(subdomain__iexact=slug)
+            .select_related("business", "status")
+            .first()
+        )
+        if subdomain_record:
+            if subdomain_record.status_id in (
+                BusinessSubdomainEnum.ACTIVE.value,
+                BusinessSubdomainEnum.REDIRECT.value,
+            ):
+                business = subdomain_record.business
+                if business and business.status_id == active_status:
+                    return business
+            return None
+
+        # Fall back to business_name for backwards compatibility.
+        business = BusinessProfile.objects.filter(
+            business_name__iexact=slug, status_id=active_status
+        ).first()
+        if business:
+            return business
+
+        if "-" in slug:
+            business = BusinessProfile.objects.filter(
+                business_name__iexact=slug.replace("-", " "), status_id=active_status
+            ).first()
+            if business:
+                return business
+
+        return None
+
     @classmethod
     def check_availability(cls, subdomain: str, current_business=None) -> dict:
         """Check whether a subdomain string is valid and available for registration."""
@@ -35,7 +86,7 @@ class BusinessSubdomainService:
 
         try:
             cleaned = validate_subdomain_format(subdomain)
-        except (DjangoValidationError, ValidationError) as exc:
+        except DjangoValidationError as exc:
             msg = exc.messages[0] if hasattr(exc, "messages") else str(exc)
             return {
                 "available": False,
@@ -100,7 +151,7 @@ class BusinessSubdomainService:
 
         try:
             cleaned = validate_subdomain_format(subdomain)
-        except (DjangoValidationError, ValidationError) as exc:
+        except DjangoValidationError as exc:
             msg = exc.messages[0] if hasattr(exc, "messages") else str(exc)
             return {
                 "status": "INVALID",
@@ -161,7 +212,6 @@ class BusinessSubdomainService:
             }
 
         if status_id == BusinessSubdomainEnum.ACTIVE.value:
-            from domains.business.enums.BusinessStatusEnum import BusinessStatusEnum
             biz = record.business
             if biz and getattr(biz.status, "id", biz.status_id) == BusinessStatusEnum.ACTIVE.value:
                 return {
@@ -259,7 +309,7 @@ class BusinessSubdomainService:
     ) -> BusinessSubdomain:
         """Atomically change a business's active subdomain with database locking."""
         if not confirmed:
-            raise ValidationError(
+            raise cls.ValidationError(
                 {"confirmed": ["Explicit confirmation is required to change your subdomain."]}
             )
 
@@ -268,11 +318,11 @@ class BusinessSubdomainService:
 
             eligibility = cls.check_eligibility(locked_business)
             if not eligibility["can_change"]:
-                raise ValidationError({"subdomain": [eligibility["message"]]})
+                raise cls.ValidationError({"subdomain": [eligibility["message"]]})
 
             availability = cls.check_availability(new_subdomain, current_business=locked_business)
             if not availability["available"]:
-                raise ValidationError({"subdomain": [availability["reason"]]})
+                raise cls.ValidationError({"subdomain": [availability["reason"]]})
 
             cleaned = availability["subdomain"]
 
@@ -286,11 +336,11 @@ class BusinessSubdomainService:
             )
 
             if current_active and current_active.subdomain == cleaned:
-                raise ValidationError({"subdomain": ["This is already your active subdomain."]})
+                raise cls.ValidationError({"subdomain": ["This is already your active subdomain."]})
 
             # Double-check inside locked transaction to prevent concurrent claims
             if BusinessSubdomain.objects.filter(subdomain=cleaned).exists():
-                raise ValidationError({"subdomain": ["This subdomain is already taken."]})
+                raise cls.ValidationError({"subdomain": ["This subdomain is already taken."]})
 
             # 1. Historical active record transitions to REDIRECT
             if current_active:
@@ -325,8 +375,6 @@ class BusinessSubdomainService:
         ).first()
         if active:
             return active
-
-        from core.utils import to_slug
 
         base_slug = ""
         if preferred:

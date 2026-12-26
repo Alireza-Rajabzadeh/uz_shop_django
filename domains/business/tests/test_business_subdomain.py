@@ -4,7 +4,6 @@ from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
 from core.management.seeders.configs.business_subdomain_statuses import BusinessSubdomainStatusSeeder
@@ -163,7 +162,7 @@ class SubdomainChangeRulesTests(TestCase):
         self.assertIn("30 days", eligibility["message"])
 
         # Attempting change without eligibility raises ValidationError
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(BusinessSubdomainService.ValidationError):
             BusinessSubdomainService.change_subdomain(biz, "new-young-store", confirmed=True)
 
     def test_first_change_succeeds_after_30_days(self):
@@ -283,9 +282,9 @@ class SubdomainChangeRulesTests(TestCase):
 
         BusinessSubdomain.objects.create(business=biz, subdomain="confirm-store", status=self.active_status)
 
-        with self.assertRaises(ValidationError) as ctx:
+        with self.assertRaises(BusinessSubdomainService.ValidationError) as ctx:
             BusinessSubdomainService.change_subdomain(biz, "new-confirm-store", confirmed=False)
-        self.assertIn("confirmed", ctx.exception.detail)
+        self.assertIn("confirmed", ctx.exception.errors)
 
 
 class SubdomainTenantResolutionIntegrationTests(TestCase):

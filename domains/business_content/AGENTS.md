@@ -2,9 +2,7 @@
 
 ## Purpose
 
-The Business Content domain manages content owned by a business: its own landing pages and content pages, with independent component contracts.
-
-It is a Git submodule directory inside the UzShop backend. Follow the backend conventions in `../AGENTS.md` (domain layering, db_table naming, status patterns, migrations, admin registration) when changing code here.
+The Business Content domain manages content owned by a business: its own landing pages and content pages, with independent component contracts. Follow the backend instructions in `../../AGENTS.md`.
 
 ## How it relates to `domains/content`
 

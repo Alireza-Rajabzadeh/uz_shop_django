@@ -1,10 +1,12 @@
 # Content Domain
 
+Follow the backend instructions in `../../AGENTS.md`.
+
 ## Purpose
 
-The Content domain manages public-facing content and presentation configuration.
+The Content domain manages public-facing content and presentation configuration. It is platform-owned: its models carry no `business` foreign key.
 
-It is a Git submodule directory inside the UzShop backend. Follow the backend conventions in `../AGENTS.md` (domain layering, db_table naming, status patterns, migrations, admin registration) when changing code here.
+The business-scoped counterpart is `domains/business_content` — separate tables, its own contracts file, and `/api/business-content/` routes.
 
 ## Current responsibilities
 

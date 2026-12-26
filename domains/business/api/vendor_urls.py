@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import (
+from domains.business.views import (
     VendorBusinessChargeDetailView,
     VendorBusinessChargeListCreateView,
     VendorBusinessChargeStatusView,

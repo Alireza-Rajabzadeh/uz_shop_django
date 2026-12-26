@@ -8,7 +8,7 @@ from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from domains.business.api.serializers import BusinessWorkingDaySerializer
+from domains.business.serializers import BusinessWorkingDaySerializer
 from domains.business.data.business_statuses import BUSINESS_STATUS_SEED
 from domains.business.models import BusinessCategory, BusinessPhone, BusinessProfile, BusinessSocialLink, BusinessStatus, BusinessWorkingDay, SocialMedia, SocialMediaIcon
 from domains.catalog.models import Category, CategoryStatus
@@ -107,7 +107,7 @@ class BusinessAPITests(APITestCase):
             checksum=f"{status}-{file_type}",
         )
 
-    @patch("domains.business.api.serializers.FileService.url", return_value="https://cdn.example.com/social.png")
+    @patch("domains.business.serializers.business_social_link_serializer.FileService.url", return_value="https://cdn.example.com/social.png")
     def test_admin_accepts_available_image_icon_and_returns_metadata(self, _url):
         self.authenticate()
         icon = SocialMediaIcon.objects.create(
@@ -137,8 +137,8 @@ class BusinessAPITests(APITestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn("file_id", response.data["errors"])
 
-    @patch("domains.business.api.serializers.FileService.url", return_value="https://cdn.example.com/social.png")
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.serializers.business_social_link_serializer.FileService.url", return_value="https://cdn.example.com/social.png")
+    @patch("domains.business.views.public.CacheService")
     def test_public_social_icon_url_and_null_icon(self, cache_class, _url):
         cache_class.return_value.get_public.return_value = None
         cache_class.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
@@ -161,7 +161,7 @@ class BusinessAPITests(APITestCase):
         self.assertNotIn("icon", links["with-icon"])
         self.assertNotIn("icon_id", links["with-icon"])
 
-    @patch("domains.business.api.serializers.FileService.url", side_effect=FileService.Error("unavailable"))
+    @patch("domains.business.serializers.business_social_link_serializer.FileService.url", side_effect=FileService.Error("unavailable"))
     def test_public_icon_url_generation_fails_gracefully(self, _url):
         icon = SocialMediaIcon.objects.create(
             social_media=self.social_media, file=self.make_file(), label="broken"
@@ -170,7 +170,7 @@ class BusinessAPITests(APITestCase):
             key="broken-icon", title="Broken icon", social_media=self.social_media,
             url="https://example.com/broken", icon=icon,
         )
-        from domains.business.api.serializers import PublicBusinessSocialLinkSerializer
+        from domains.business.serializers import PublicBusinessSocialLinkSerializer
 
         self.assertIsNone(PublicBusinessSocialLinkSerializer(link).data["icon_url"])
 
@@ -251,7 +251,7 @@ class BusinessAPITests(APITestCase):
         self.assertEqual(listed.data["data"]["count"], 1)
         self.assertEqual(listed.data["data"]["results"][0]["vendor"], vendor.id)
 
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.CacheService")
     def test_public_only_returns_the_platform_profiles_contact_rows(self, cache_class):
         cache_class.return_value.get_public.return_value = None
         cache_class.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
@@ -288,7 +288,7 @@ class BusinessAPITests(APITestCase):
             [item["key"] for item in data["social_links"]], ["mine-social"]
         )
 
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.CacheService")
     def test_public_filters_private_inactive_and_notes(self, cache_class):
         cache_class.return_value.get_public.return_value = None
         cache_class.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
@@ -310,15 +310,15 @@ class BusinessAPITests(APITestCase):
         self.assertEqual(key, "business:data")
         self.assertEqual(builder(), (data, 3600))
 
-    @patch("domains.business.api.views.BusinessService.public_data")
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.BusinessProfileService.public_data")
+    @patch("domains.business.views.public.CacheService")
     def test_cache_hit_skips_database_payload(self, cache_class, public_data):
         cache_class.return_value.get_public.return_value = {"cached": True}
         response = self.client.get("/api/business/public")
         self.assertEqual(response.data["data"], {"cached": True})
         public_data.assert_not_called()
 
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.CacheService")
     def test_zero_ttl_is_handed_over_and_the_payload_still_renders(self, cache_class):
         cache_class.return_value.get_public.return_value = None
         cache_class.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
@@ -329,7 +329,7 @@ class BusinessAPITests(APITestCase):
         _, builder = cache_class.return_value.get_or_set_public.call_args.args
         self.assertEqual(builder()[1], 0)
 
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.CacheService")
     def test_cache_outage_fails_open(self, cache_class):
         # A cache that answers with nothing is indistinguishable from one
         # that is down: either way the view rebuilds and still serves 200.
@@ -338,7 +338,7 @@ class BusinessAPITests(APITestCase):
         response = self.client.get("/api/business/public")
         self.assertEqual(response.status_code, 200)
 
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.CacheService")
     def test_public_business_includes_selected_categories(self, cache_class):
         cache_class.return_value.get_public.return_value = None
         cache_class.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
@@ -358,7 +358,7 @@ class BusinessAPITests(APITestCase):
             bc.delete()
             root_cat.delete()
 
-    @patch("domains.business.api.views.CacheService")
+    @patch("domains.business.views.public.CacheService")
     def test_public_business_without_selected_categories_returns_empty_list(self, cache_class):
         cache_class.return_value.get_public.return_value = None
         cache_class.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]

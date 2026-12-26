@@ -2,6 +2,10 @@
 
 Follow the backend instructions in `../../AGENTS.md`.
 
+## Role
+
+Products, categories, variants, brands, attributes, and product media. Catalog owns the product aggregate and its write rules; inventory and pricing live elsewhere.
+
 ## Catalog Writes
 
 - Only available files may be attached to products.
