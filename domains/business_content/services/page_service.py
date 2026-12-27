@@ -8,7 +8,17 @@ from .public import public_business_id
 
 
 class PageService:
+    """Business content pages: lifecycle rules and storefront delivery.
+
+    The service returns model instances and raises ``PageService.NotFound``
+    when a page must not be delivered; views map that to their own HTTP
+    response and serialize the row.
+    """
+
     HOME_SLUG = "home"
+
+    class NotFound(Exception):
+        """The page is missing, unpublished, or not renderable."""
 
     def get_by_slug(self, slug, business_id=None):
         return Page.objects.get(slug=slug, business_id=public_business_id(business_id))
@@ -49,15 +59,6 @@ class PageService:
             status=Page.Status.PUBLISHED,
         ).first()
 
-    def resolve_home_page_data(self, page):
-        """Resolve model references and serialize the published page content."""
-        from ..serializers.page_content_serializer import PageContentSerializer
-
-        page.selected_content = LandingPageContentResolver().resolve(
-            page.published_content
-        )
-        return PageContentSerializer(page).data, page.cache_ttl
-
     def delete_page(self, instance):
         instance.delete()
 
@@ -86,30 +87,30 @@ class PageService:
         return instance
 
     def get_storefront_page(self, slug="home", business=None):
-        """Public storefront page retrieval and resolution for business context."""
-        from django.core.exceptions import ObjectDoesNotExist
-        from django.utils.translation import gettext as _
-        from rest_framework.exceptions import NotFound
+        """The published page a storefront renders, with its cache TTL.
 
+        The returned page carries ``selected_content`` resolved through the
+        storefront content resolver. Raises ``PageService.NotFound`` when the
+        page is missing, unpublished, or its content cannot be rendered.
+        """
         if slug == self.HOME_SLUG:
             if not self.allows_custom_homepage(business):
-                raise NotFound(_("Page not found."))
+                raise self.NotFound()
             page = self.get_published_home_page(business)
             if page is None:
-                raise NotFound(_("Page not found."))
-            if not self.is_content_valid_for_rendering(page.published_content):
-                raise NotFound(_("Page not found."))
-            return self.resolve_home_page_data(page)
-
-        try:
-            page = self.get_by_slug(slug, business_id=getattr(business, "id", business))
-        except ObjectDoesNotExist as exc:
-            raise NotFound(_("Page not found.")) from exc
-
-        if getattr(page, "status", None) != Page.Status.PUBLISHED:
-            raise NotFound(_("Page not found."))
+                raise self.NotFound()
+        else:
+            try:
+                page = self.get_by_slug(slug, business_id=getattr(business, "id", business))
+            except Page.DoesNotExist as exc:
+                raise self.NotFound() from exc
+            if page.status != Page.Status.PUBLISHED:
+                raise self.NotFound()
 
         if not self.is_content_valid_for_rendering(page.published_content):
-            raise NotFound(_("Page not found."))
+            raise self.NotFound()
 
-        return self.resolve_home_page_data(page)
+        page.selected_content = LandingPageContentResolver().resolve(
+            page.published_content
+        )
+        return page, page.cache_ttl

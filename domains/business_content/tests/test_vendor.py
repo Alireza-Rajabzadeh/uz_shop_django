@@ -13,7 +13,7 @@ from ..contracts import empty_draft_content
 from ..models import LandingPage, Page, SEORecord
 from ..services.page_service import PageService
 from ..services.public import public_business_id
-from .factories import storefront_business
+from .factories import activate_subdomain, storefront_business
 
 CONTENT = {"schema_version": 1, "contract_version": 4, "components": []}
 
@@ -532,3 +532,44 @@ class VendorContentAPITests(APITestCase):
 
     def test_public_business_id_resolves_the_storefront_profile(self):
         self.assertEqual(public_business_id(), self.business.id)
+
+    # ── tenant awareness ─────────────────────────────────────────────
+
+    def test_tenant_header_naming_another_business_is_not_found(self):
+        activate_subdomain(self.other_business, "other-content")
+
+        response = self.client.get(
+            "/api/business-content/vendor/landing-pages",
+            HTTP_X_TENANT_SUBDOMAIN="other-content",
+        )
+
+        self.assertEqual(response.status_code, 404, response.data)
+
+    def test_tenant_header_naming_own_business_is_allowed(self):
+        activate_subdomain(self.business, "own-content")
+
+        response = self.client.get(
+            "/api/business-content/vendor/landing-pages",
+            HTTP_X_TENANT_SUBDOMAIN="own-content",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [row["slug"] for row in response.data["data"]["results"]],
+            ["own-landing"],
+        )
+
+    def test_tenant_mismatch_blocks_options_and_seo_too(self):
+        activate_subdomain(self.other_business, "other-content")
+
+        options = self.client.get(
+            "/api/business-content/vendor/options/products",
+            HTTP_X_TENANT_SUBDOMAIN="other-content",
+        )
+        seo = self.client.get(
+            f"/api/business-content/vendor/landing-pages/{self.own_page.id}/seo",
+            HTTP_X_TENANT_SUBDOMAIN="other-content",
+        )
+
+        self.assertEqual(options.status_code, 404, options.data)
+        self.assertEqual(seo.status_code, 404, seo.data)

@@ -74,7 +74,7 @@ domains/<domain>/
 ├── cache.py, signals.py, tasks.py   optional domain support modules
 ```
 
-Larger domains may split views, serializers, or services into packages or multiple modules. The preferred layout is a root-level `views/` package and a root-level `serializers/` package (one module per feature, re-exported from `__init__.py`), as `business` and `business_content` do. `business` keeps its URLconfs in `api/` (`api/urls.py`, `api/vendor_urls.py`); `api/` is acceptable for URLs only. Several older domains still place views and serializers under an `api/` package; that package is legacy, not the target layout.
+Larger domains may split views, serializers, or services into packages or multiple modules. The preferred layout is a root-level `views/` package and a root-level `serializers/` package (one module per feature, re-exported from `__init__.py`), as `business` and `business_content` do. Both keep their URLconfs in `api/` (`business`: `api/urls.py`, `api/vendor_urls.py`; `business_content`: `api/urls.py`); `api/` is acceptable for URLs only. Several older domains still place views and serializers under an `api/` package; that package is legacy, not the target layout.
 
 ### Where New Code Goes
 

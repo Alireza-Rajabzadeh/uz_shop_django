@@ -1,12 +1,15 @@
 from django.urls import path
 
-from .views import (
+from ..views import (
     PublicLandingPage,
+    VendorCategoryOptionView,
+    VendorContentContractsView,
     VendorContentFileUploadView,
-    VendorContentOptionsView,
     VendorLandingPageView,
     VendorPageView,
+    VendorProductOptionView,
     VendorSEOView,
+    VendorSuggestionView,
 )
 
 urlpatterns = [
@@ -55,28 +58,9 @@ urlpatterns = [
         {"resource_type": "page"},
     ),
 
-    path(
-        "vendor/options/products",
-        VendorContentOptionsView.as_view(),
-        {"option_type": "products"},
-    ),
-    path(
-        "vendor/options/categories",
-        VendorContentOptionsView.as_view(),
-        {"option_type": "categories"},
-    ),
-    path(
-        "vendor/component-contracts",
-        VendorContentOptionsView.as_view(),
-        {"option_type": "contracts"},
-    ),
-    path(
-        "vendor/suggestions",
-        VendorContentOptionsView.as_view(),
-        {"option_type": "suggestions"},
-    ),
-    path(
-        "vendor/files/upload",
-        VendorContentFileUploadView.as_view(),
-    ),
+    path("vendor/options/products", VendorProductOptionView.as_view()),
+    path("vendor/options/categories", VendorCategoryOptionView.as_view()),
+    path("vendor/component-contracts", VendorContentContractsView.as_view()),
+    path("vendor/suggestions", VendorSuggestionView.as_view()),
+    path("vendor/files/upload", VendorContentFileUploadView.as_view()),
 ]

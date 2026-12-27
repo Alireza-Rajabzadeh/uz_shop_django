@@ -2,17 +2,24 @@ from ..models import SEORecord
 
 
 class SEOService:
-    #: Only the two page-shaped resources live in this domain. Catalog
-    #: resources (product/category/brand) keep their SEO records in
-    #: `domains.content`, which owns the public `seo/<type>/<slug>` route.
+    """SEO records for the two page-shaped resources this domain owns.
+
+    Catalog resources (product/category/brand) keep their SEO records in
+    `domains.content`, which owns the public `seo/<type>/<slug>` route.
+    """
+
+    @staticmethod
+    def get_record(resource_type, resource_id):
+        return SEORecord.objects.filter(
+            resource_type=resource_type,
+            resource_id=resource_id,
+        ).first()
+
     @staticmethod
     def get_for(resource_type, resource_id):
-        try:
-            record = SEORecord.objects.get(
-                resource_type=resource_type,
-                resource_id=resource_id,
-            )
-        except SEORecord.DoesNotExist:
+        """The SEO projection embedded in content payloads, or ``None``."""
+        record = SEOService.get_record(resource_type, resource_id)
+        if record is None:
             return None
         return {
             "title": record.title,
@@ -23,3 +30,21 @@ class SEOService:
             "follow": record.follow,
             "metadata": record.metadata,
         }
+
+    @staticmethod
+    def save_record(resource_type, resource_id, validated_data):
+        """Create or update the record for one resource from validated input."""
+        record = SEOService.get_record(resource_type, resource_id)
+        if record is None:
+            record = SEORecord(resource_type=resource_type, resource_id=resource_id)
+        for field, value in validated_data.items():
+            setattr(record, field, value)
+        record.save()
+        return record
+
+    @staticmethod
+    def delete_record(resource_type, resource_id):
+        SEORecord.objects.filter(
+            resource_type=resource_type,
+            resource_id=resource_id,
+        ).delete()

@@ -17,6 +17,14 @@ from domains.business_content.services import (
     LandingPageService as BusinessLandingPageService,
     PageService as BusinessPageService,
 )
+from domains.business_content.serializers.page_content_serializer import (
+    PageContentSerializer as BusinessPageSerializer,
+)
+from domains.business_content.services import (
+    LandingPageContentResolver as BusinessLandingPageContentResolver,
+    LandingPageService as BusinessLandingPageService,
+    PageService as BusinessPageService,
+)
 from domains.content.models import LandingPage as ContentLandingPage, Page as ContentPage
 from domains.content.serializers.landing_page_content_serializer import (
     LandingPageContentSerializer as ContentLandingPageSerializer,
@@ -56,14 +64,15 @@ class StorefrontPageView(APIView):
 
         if business is not None:
             try:
-                data, ttl = BusinessPageService().get_storefront_page(
+                page, ttl = BusinessPageService().get_storefront_page(
                     slug=slug, business=business
                 )
-            except NotFound:
+            except BusinessPageService.NotFound:
                 if slug == "home":
                     # Negative cache for businesses without a custom homepage (300s TTL)
                     cache.put_public(cache_key, False, ttl=300)
-                raise
+                raise NotFound(_("Page not found.")) from None
+            data = BusinessPageSerializer(page).data
         else:
             data, ttl = ContentPageService().get_storefront_page(slug=slug)
 
@@ -71,6 +80,7 @@ class StorefrontPageView(APIView):
             cache.put_public(cache_key, data, ttl=ttl)
 
         return api_response(True, "", data)
+
 
 
 class StorefrontPagePreviewView(APIView):

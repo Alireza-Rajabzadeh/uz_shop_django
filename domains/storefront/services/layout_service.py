@@ -97,15 +97,18 @@ class StorefrontLayoutService:
             return None
 
     def _get_business_footer(self, business):
-        try:
-            from domains.business_content.services import PageService as BusinessPageService
+        from domains.business_content.serializers.page_content_serializer import (
+            PageContentSerializer,
+        )
+        from domains.business_content.services import PageService as BusinessPageService
 
-            data, _ttl = BusinessPageService().get_storefront_page(
+        try:
+            page, _ttl = BusinessPageService().get_storefront_page(
                 slug="footer", business=business
             )
-            return data
-        except (ObjectDoesNotExist, NotFound):
+        except (ObjectDoesNotExist, BusinessPageService.NotFound):
             return None
+        return PageContentSerializer(page).data
 
     def _get_business_header(self, business):
         profile = BusinessService.public_data(business).get("profile")

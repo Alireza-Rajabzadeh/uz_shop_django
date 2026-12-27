@@ -1,64 +1,25 @@
-from core.services import CacheService
-from ..services.landing_page_content_resolver import LandingPageContentResolver
-
-from .options import (
-    VendorContentFileUploadView,
-    VendorContentOptionsView,
-    read_component_contracts,
-    serialize_category_option,
-    serialize_product_option,
-)
-from .public import (
-    LandingPageBySlug,
-    PublicLandingPage,
-)
+from .base import VendorContentBase
+from .public import PublicLandingPage
+from .vendor_contracts import VendorContentContractsView
+from .vendor_files import VendorContentFileUploadView
 from .vendor_landing_page import VendorLandingPageView
+from .vendor_options import (
+    VendorCategoryOptionView,
+    VendorProductOptionView,
+)
 from .vendor_page import VendorPageView
 from .vendor_seo import VendorSEOView
-
-# Backward compatibility aliases
-VendorLandingPageList = VendorLandingPageView
-VendorLandingPageDetail = VendorLandingPageView
-VendorLandingPagePublish = VendorLandingPageView
-VendorLandingPagePreview = VendorLandingPageView
-VendorLandingPageSEO = VendorSEOView
-
-VendorPageList = VendorPageView
-VendorPageDetail = VendorPageView
-VendorPagePublish = VendorPageView
-VendorPagePreview = VendorPageView
-VendorPageSEO = VendorSEOView
-
-VendorProductOptionList = VendorContentOptionsView
-VendorCategoryOptionList = VendorContentOptionsView
-VendorComponentContractList = VendorContentOptionsView
-VendorSuggestionPageList = VendorContentOptionsView
+from .vendor_suggestions import VendorSuggestionView
 
 __all__ = [
-    "CacheService",
-    "LandingPageBySlug",
-    "LandingPageContentResolver",
     "PublicLandingPage",
-    "VendorCategoryOptionList",
-    "VendorComponentContractList",
+    "VendorCategoryOptionView",
+    "VendorContentBase",
+    "VendorContentContractsView",
     "VendorContentFileUploadView",
-    "VendorContentOptionsView",
-    "VendorLandingPageDetail",
-    "VendorLandingPageList",
-    "VendorLandingPagePreview",
-    "VendorLandingPagePublish",
-    "VendorLandingPageSEO",
     "VendorLandingPageView",
-    "VendorPageDetail",
-    "VendorPageList",
-    "VendorPagePreview",
-    "VendorPagePublish",
-    "VendorPageSEO",
     "VendorPageView",
-    "VendorProductOptionList",
+    "VendorProductOptionView",
     "VendorSEOView",
-    "VendorSuggestionPageList",
-    "read_component_contracts",
-    "serialize_category_option",
-    "serialize_product_option",
+    "VendorSuggestionView",
 ]

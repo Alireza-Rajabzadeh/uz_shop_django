@@ -16,8 +16,8 @@ class PublicContentCacheTests(TestCase):
         self.business = storefront_business()
         self.content = {"schema_version": 1, "contract_version": 4, "components": []}
 
-    @patch("domains.business_content.views.CacheService")
-    @patch("domains.business_content.views.LandingPageContentResolver")
+    @patch("domains.business_content.views.public.CacheService")
+    @patch("domains.business_content.views.public.LandingPageContentResolver")
     def test_landing_page_cache_hit_skips_database_and_resolution(self, resolver, cache):
         payload = {"id": 9, "slug": "cached", "content": {"components": []}}
         cache.return_value.get_public.return_value = payload
@@ -28,7 +28,7 @@ class PublicContentCacheTests(TestCase):
         self.assertEqual(response.data["data"], payload)
         resolver.assert_not_called()
 
-    @patch("domains.business_content.views.CacheService")
+    @patch("domains.business_content.views.public.CacheService")
     def test_landing_page_cache_miss_hands_the_model_ttl_to_the_cache(self, cache):
         cache.return_value.get_public.return_value = None
         cache.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
@@ -48,7 +48,7 @@ class PublicContentCacheTests(TestCase):
         self.assertEqual(key, "business-content:landing-pages:promo")
         self.assertEqual(builder()[1], 45)
 
-    @patch("domains.business_content.views.CacheService")
+    @patch("domains.business_content.views.public.CacheService")
     def test_zero_ttl_is_handed_over_and_the_landing_page_still_renders(self, cache):
         cache.return_value.get_public.return_value = None
         cache.return_value.get_or_set_public.side_effect = lambda key, builder: builder()[0]
