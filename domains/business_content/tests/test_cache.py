@@ -3,10 +3,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from domains.business.models import BusinessProfile
-
-from ..models import LandingPage, Page, SEORecord
-from ..services.public import public_business_id
+from ..models import LandingPage, SEORecord
 from .factories import storefront_business
 
 
@@ -69,30 +66,36 @@ class PublicContentCacheTests(TestCase):
         self.assertEqual(builder()[1], 0)
 
 
-class ContentCacheInvalidationTests(TestCase):
+class LandingPageCacheInvalidationTests(TestCase):
+    """This domain only caches landing-page payloads.
+
+    Page payloads are cached by the storefront domain under `storefront:page:*`
+    and dropped by its own receivers, so nothing here touches those keys.
+    """
+
     def setUp(self):
         self.business = storefront_business()
 
     @patch("domains.business_content.cache.CacheService")
-    def test_direct_page_slug_update_invalidates_old_new_and_home_keys(self, cache):
+    def test_landing_page_slug_update_invalidates_old_and_new_keys(self, cache):
         with self.captureOnCommitCallbacks(execute=True):
-            page = Page.objects.create(title="Home", slug="home", business=self.business)
+            page = LandingPage.objects.create(
+                title="Sale", slug="sale", business=self.business
+            )
         cache.return_value.delete_public.reset_mock()
 
         with self.captureOnCommitCallbacks(execute=True):
-            page.slug = "start"
+            page.slug = "discount"
             page.save()
 
         deleted = {call.args[0] for call in cache.return_value.delete_public.call_args_list}
         self.assertEqual(
             deleted,
             {
-                "business-content:pages:home",
-                f"business-content:pages:home:{self.business.id}",
-                "business-content:home",
-                f"business-content:home:{self.business.id}",
-                "business-content:pages:start",
-                f"business-content:pages:start:{self.business.id}",
+                "business-content:landing-pages:sale",
+                "business-content:landing-pages:discount",
+                f"business-content:landing-pages:sale:{self.business.id}",
+                f"business-content:landing-pages:discount:{self.business.id}",
             },
         )
 
@@ -112,3 +115,12 @@ class ContentCacheInvalidationTests(TestCase):
         cache.return_value.delete_public.assert_any_call(
             "business-content:landing-pages:sale"
         )
+
+    @patch("domains.business_content.cache.CacheService")
+    def test_page_save_does_not_touch_this_domains_cache(self, cache):
+        from ..models import Page
+
+        with self.captureOnCommitCallbacks(execute=True):
+            Page.objects.create(title="Home", slug="home", business=self.business)
+
+        cache.return_value.delete_public.assert_not_called()

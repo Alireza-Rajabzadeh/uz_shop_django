@@ -8,10 +8,9 @@ from domains.packages.models import Package
 from domains.vendor.enums.VendorStatusEnum import VendorStatusEnum
 from domains.vendor.models import Vendor, VendorStatus
 
-from ..cache import HOME_CACHE_KEY, landing_page_cache_key
+from ..cache import landing_page_cache_key
 from ..contracts import empty_draft_content
 from ..models import LandingPage, Page, SEORecord
-from ..services.page_service import PageService
 from ..services.public import public_business_id
 from .factories import activate_subdomain, storefront_business
 
@@ -213,6 +212,72 @@ class VendorContentAPITests(APITestCase):
         self.assertEqual(foreign_response.status_code, 404)
         self.foreign_page.refresh_from_db()
         self.assertEqual(self.foreign_page.status, LandingPage.Status.DRAFT)
+
+    def test_status_cannot_be_set_to_published_through_a_patch(self):
+        response = self.client.patch(
+            f"/api/business-content/vendor/landing-pages/{self.own_page.id}",
+            {"status": LandingPage.Status.PUBLISHED},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.own_page.refresh_from_db()
+        self.assertEqual(self.own_page.status, LandingPage.Status.DRAFT)
+        self.assertEqual(self.own_page.published_content, {})
+
+    def test_status_cannot_be_set_to_published_on_create(self):
+        response = self.client.post(
+            "/api/business-content/vendor/landing-pages",
+            {"title": "Straight to live", "slug": "straight-to-live", "status": "published"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(LandingPage.objects.filter(slug="straight-to-live").exists())
+
+    def test_publish_owned_fields_are_rejected_on_write(self):
+        for field, value in (
+            ("published_content", CONTENT),
+            ("published_at", "2026-01-01T00:00:00Z"),
+        ):
+            with self.subTest(field=field):
+                patch_response = self.client.patch(
+                    f"/api/business-content/vendor/landing-pages/{self.own_page.id}",
+                    {field: value},
+                    format="json",
+                )
+                self.assertEqual(patch_response.status_code, 400, patch_response.data)
+                self.assertIn(field, patch_response.data["errors"])
+
+                create_response = self.client.post(
+                    "/api/business-content/vendor/landing-pages",
+                    {"title": f"With {field}", "slug": f"with-{field}", field: value},
+                    format="json",
+                )
+                self.assertEqual(create_response.status_code, 400, create_response.data)
+                self.assertIn(field, create_response.data["errors"])
+
+        self.own_page.refresh_from_db()
+        self.assertEqual(self.own_page.published_content, {})
+
+    def test_status_stays_writable_for_draft_and_archived(self):
+        archive = self.client.patch(
+            f"/api/business-content/vendor/landing-pages/{self.own_page.id}",
+            {"status": LandingPage.Status.ARCHIVED},
+            format="json",
+        )
+        self.assertEqual(archive.status_code, 200, archive.data)
+        self.own_page.refresh_from_db()
+        self.assertEqual(self.own_page.status, LandingPage.Status.ARCHIVED)
+
+        restore = self.client.patch(
+            f"/api/business-content/vendor/landing-pages/{self.own_page.id}",
+            {"status": LandingPage.Status.DRAFT},
+            format="json",
+        )
+        self.assertEqual(restore.status_code, 200, restore.data)
+        self.own_page.refresh_from_db()
+        self.assertEqual(self.own_page.status, LandingPage.Status.DRAFT)
 
     def test_delete_removes_own_row_only(self):
         own_response = self.client.delete(

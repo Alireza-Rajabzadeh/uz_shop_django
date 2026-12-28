@@ -293,8 +293,13 @@ def enforce_draft_context(value, context):
 
     ``value`` has already been through :func:`validate_draft_content`, so the
     envelope and every key/version lookup is known good — this only reads the
-    component keys back out. Only the business_content domain calls it: the
-    platform `content` domain has no contexts to resolve a row against.
+    component keys back out. Only the business_content domain has contexts to
+    resolve a row against; the platform `content` domain does not.
+
+    Not wired into the write path: the serializers stopped running the draft
+    validators, leaving contract validation to the panels. This stays as the
+    server-side floor to restore when the write path validates drafts again,
+    and `tests/test_contracts.py` keeps it honest meanwhile.
 
     The message keeps the ``components[N]`` shape the panels already know how
     to replace with a Persian component name, and never exposes a prop path.

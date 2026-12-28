@@ -4,9 +4,12 @@ from rest_framework import serializers
 from ..contracts import empty_draft_content
 from ..models import LandingPage
 from .business_slug_scope_mixin import BusinessSlugScopeMixin
+from .publish_state_scope_mixin import PublishStateScopeMixin
 
 
-class LandingPageSerializer(BusinessSlugScopeMixin, serializers.ModelSerializer):
+class LandingPageSerializer(
+    BusinessSlugScopeMixin, PublishStateScopeMixin, serializers.ModelSerializer
+):
     slug = serializers.SlugField(
         max_length=50,
         allow_unicode=True,
@@ -33,4 +36,11 @@ class LandingPageSerializer(BusinessSlugScopeMixin, serializers.ModelSerializer)
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "business", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "business",
+            "published_content",
+            "published_at",
+            "created_at",
+            "updated_at",
+        ]

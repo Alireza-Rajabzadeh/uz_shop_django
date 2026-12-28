@@ -303,9 +303,17 @@ msgstr "%(location)s باید حداکثر %(count)s مورد داشته باش�
 msgid "%(location)s must be one of %(options)s."
 msgstr "%(location)s باید یکی از %(options)s باشد."
 
-#: domains/business_content/serializers.py:62
+#: domains/business_content/serializers/business_slug_scope_mixin.py:28
 msgid "A content item with this slug already exists in this scope."
 msgstr "محتوایی با این اسلاگ از قبل در این محدوده وجود دارد."
+
+#: domains/business_content/serializers/publish_state_scope_mixin.py:30
+msgid "Publishing is done through the publish endpoint."
+msgstr "انتشار تنها از طریق مسیر انتشار انجام می‌شود."
+
+#: domains/business_content/serializers/publish_state_scope_mixin.py:36
+msgid "This field is set by the publish endpoint."
+msgstr "این فیلد از طریق مسیر انتشار تعیین می‌شود."
 
 #: domains/business_content/views.py:103 domains/business_content/views.py:106
 #: domains/content/views.py:149 domains/content/views.py:177

@@ -17,14 +17,6 @@ from domains.business_content.services import (
     LandingPageService as BusinessLandingPageService,
     PageService as BusinessPageService,
 )
-from domains.business_content.serializers.page_content_serializer import (
-    PageContentSerializer as BusinessPageSerializer,
-)
-from domains.business_content.services import (
-    LandingPageContentResolver as BusinessLandingPageContentResolver,
-    LandingPageService as BusinessLandingPageService,
-    PageService as BusinessPageService,
-)
 from domains.content.models import LandingPage as ContentLandingPage, Page as ContentPage
 from domains.content.serializers.landing_page_content_serializer import (
     LandingPageContentSerializer as ContentLandingPageSerializer,
@@ -80,7 +72,6 @@ class StorefrontPageView(APIView):
             cache.put_public(cache_key, data, ttl=ttl)
 
         return api_response(True, "", data)
-
 
 
 class StorefrontPagePreviewView(APIView):

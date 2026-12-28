@@ -1,7 +1,6 @@
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from django.test import TestCase
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.services import CacheService
@@ -14,8 +13,7 @@ from domains.business.models import (
 from domains.packages.models import Feature, Package, PackageFeature
 from domains.packages.enums import PackageFeatureEnum
 
-from domains.storefront.cache import page_cache_key, invalidate_page_cache
-from ..cache import invalidate_page
+from domains.storefront.cache import invalidate_page_cache, page_cache_key
 from ..models import Page
 from ..services.page_service import PageService
 
@@ -212,6 +210,64 @@ class BusinessHomePageAPITests(TestCase):
         finally:
             self.free_package.is_active = True
             self.free_package.save()
+
+    def publish_beta_home(self):
+        Page.objects.create(
+            business=self.business_beta,
+            title="Beta Home",
+            slug=PageService.HOME_SLUG,
+            status=Page.Status.PUBLISHED,
+            published_content=self.valid_content,
+        )
+        invalidate_page_cache("home", self.business_beta.id)
+
+    def test_tier_without_the_landing_page_grant_receives_404(self):
+        """A tier that does not grant `content.landingpage` serves no homepage.
+
+        The homepage is an entitlement like any other: a free tier is not a
+        special case, it simply lacks the grant.
+        """
+        self.publish_beta_home()
+
+        response = self.client.get(
+            "/api/v1/storefront/home",
+            HTTP_X_TENANT_SUBDOMAIN="beta",
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_disabled_landing_page_grant_receives_404(self):
+        """A grant present but disabled withholds the homepage too."""
+        PackageFeature.objects.create(
+            package=self.free_package,
+            feature=self.feature_landing,
+            config={"enabled": False},
+        )
+        self.publish_beta_home()
+
+        response = self.client.get(
+            "/api/v1/storefront/home",
+            HTTP_X_TENANT_SUBDOMAIN="beta",
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_free_tier_with_the_landing_page_grant_serves_a_homepage(self):
+        """Free-tier homepages come from explicit package configuration."""
+        PackageFeature.objects.create(
+            package=self.free_package,
+            feature=self.feature_landing,
+            config={"enabled": True},
+        )
+        self.publish_beta_home()
+
+        response = self.client.get(
+            "/api/v1/storefront/home",
+            HTTP_X_TENANT_SUBDOMAIN="beta",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["title"], "Beta Home")
 
     def test_business_without_published_content_receives_404(self):
         """Business without any published home page receives 404."""

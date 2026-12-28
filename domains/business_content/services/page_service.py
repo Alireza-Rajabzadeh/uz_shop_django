@@ -1,5 +1,6 @@
 from django.utils import timezone
 
+from domains.packages.enums import PackageFeatureEnum
 from domains.packages.services import PackageService
 
 from ..models import Page
@@ -27,16 +28,26 @@ class PageService:
         return self.get_by_slug(self.HOME_SLUG, business_id=business_id)
 
     def allows_custom_homepage(self, business):
-        """Check whether the business's package/subscription allows custom homepage content."""
+        """Whether the business may author and serve its own homepage.
+
+        One rule, one grant: `content.landingpage` decides both authoring (the
+        landing-page views are gated on `RequiresContentLandingPage`) and
+        delivery here. A tier that should have a custom homepage grants the
+        feature; there is deliberately no second, package-shaped rule.
+
+        A business with no profile has nothing to serve, and an environment
+        with no provisioned tier denies nothing — the same fail-open rule
+        `domain.packages` applies everywhere else.
+        """
         if business is None:
             return False
         package = PackageService.resolve_package(business)
         if package is None:
-            # When no default tier exists, fail open as documented in packages domain
             return True
-        if not package.is_active:
-            return False
-        return True
+        return (
+            PackageFeatureEnum.CONTENT_LANDINGPAGE.code
+            in PackageService.features_for(package)
+        )
 
     def is_content_valid_for_rendering(self, content):
         """Validate that the content structure is available and valid for public rendering."""

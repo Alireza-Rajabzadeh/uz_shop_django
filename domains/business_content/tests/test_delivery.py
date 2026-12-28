@@ -1,13 +1,13 @@
 from rest_framework.test import APITestCase
 
 from core.services import CacheService
-from domains.catalog.models import Category, CategoryStatus, Product, ProductStatus
+from domains.catalog.models import Category, CategoryStatus
+from domains.business.models import BusinessProfile
 
-from ..cache import home_cache_key, invalidate_page
-from ..models import LandingPage, Page, SEORecord
+from ..cache import landing_page_cache_key
+from ..models import LandingPage, SEORecord
 from ..services.landing_page_service import LandingPageService
-from ..services.page_service import PageService
-from .factories import storefront_business
+from .factories import activate_subdomain, storefront_business
 
 
 class LandingPageDeliveryAPITests(APITestCase):
@@ -162,3 +162,125 @@ class LandingPageDeliveryAPITests(APITestCase):
             page.published_content["components"][0]["props"]["categories"],
             [second_category.id, first_category.id],
         )
+
+
+class TenantScopedLandingPageDeliveryTests(APITestCase):
+    """`X-Tenant-Subdomain` scopes delivery; its absence stays platform-global.
+
+    Without the header the request is served by the default business under the
+    tenant-less cache key. With the header the resolved business owns both the
+    query and the cache entry, so tenants neither see each other's pages nor
+    fall back to the default one.
+    """
+
+    def setUp(self):
+        CacheService().delete_public(landing_page_cache_key("shop"))
+        self.content = {
+            "schema_version": 1,
+            "contract_version": 4,
+            "components": [
+                {
+                    "id": "banner",
+                    "key": "small_banner",
+                    "version": 1,
+                    "props": {"items": [{"link": "/shop", "title": "Shop"}]},
+                }
+            ],
+        }
+        self.default_business = storefront_business()
+        # `inventory.0022` inserts the seeded profile with an explicit pk and
+        # never advances the sequence, so extra profiles need an explicit one.
+        self.alpha = BusinessProfile.objects.create(
+            id=201, business_name="alpha-content", display_name="Alpha Content"
+        )
+        self.beta = BusinessProfile.objects.create(
+            id=202, business_name="beta-content", display_name="Beta Content"
+        )
+        activate_subdomain(self.alpha, "tenant-alpha")
+        activate_subdomain(self.beta, "tenant-beta")
+
+    def tearDown(self):
+        for business_id in (None, self.alpha.id, self.beta.id):
+            CacheService().delete_public(landing_page_cache_key("shop", business_id))
+
+    def _publish(self, business, slug="shop", content=None):
+        return LandingPage.objects.create(
+            business=business,
+            title=f"Shop for {business.id}",
+            slug=slug,
+            status=LandingPage.Status.PUBLISHED,
+            published_content=self.content if content is None else content,
+            cache_ttl=0,
+        )
+
+    def test_tenant_header_serves_only_that_tenants_page(self):
+        self._publish(self.alpha)
+        self._publish(self.beta)
+
+        alpha_response = self.client.get(
+            "/api/business-content/landing-pages/shop",
+            HTTP_X_TENANT_SUBDOMAIN="tenant-alpha",
+        )
+        beta_response = self.client.get(
+            "/api/business-content/landing-pages/shop",
+            HTTP_X_TENANT_SUBDOMAIN="tenant-beta",
+        )
+
+        self.assertEqual(alpha_response.status_code, 200, alpha_response.data)
+        self.assertEqual(beta_response.status_code, 200, beta_response.data)
+        self.assertEqual(alpha_response.data["data"]["title"], f"Shop for {self.alpha.id}")
+        self.assertEqual(beta_response.data["data"]["title"], f"Shop for {self.beta.id}")
+
+    def test_tenant_without_the_slug_does_not_fall_back_to_the_default_business(self):
+        self._publish(self.default_business)
+
+        response = self.client.get(
+            "/api/business-content/landing-pages/shop",
+            HTTP_X_TENANT_SUBDOMAIN="tenant-alpha",
+        )
+
+        self.assertEqual(response.status_code, 404, response.data)
+
+    def test_request_without_a_tenant_header_stays_platform_global(self):
+        self._publish(self.default_business)
+
+        response = self.client.get("/api/business-content/landing-pages/shop")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data["data"]["title"], f"Shop for {self.default_business.id}"
+        )
+
+    def test_tenant_cache_keys_are_partitioned(self):
+        alpha_content = self.content
+        beta_content = {
+            **self.content,
+            "components": [
+                {
+                    "id": "banner",
+                    "key": "small_banner",
+                    "version": 1,
+                    "props": {"items": [{"link": "/beta", "title": "Beta"}]},
+                }
+            ],
+        }
+        alpha_page = self._publish(self.alpha, content=alpha_content)
+        beta_page = self._publish(self.beta, content=beta_content)
+        alpha_page.cache_ttl = 300
+        alpha_page.save()
+        beta_page.cache_ttl = 300
+        beta_page.save()
+        cache = CacheService()
+
+        self.client.get(
+            "/api/business-content/landing-pages/shop",
+            HTTP_X_TENANT_SUBDOMAIN="tenant-alpha",
+        )
+
+        self.assertIsNotNone(
+            cache.get_public(landing_page_cache_key("shop", self.alpha.id))
+        )
+        self.assertIsNone(
+            cache.get_public(landing_page_cache_key("shop", self.beta.id))
+        )
+        self.assertIsNone(cache.get_public(landing_page_cache_key("shop")))

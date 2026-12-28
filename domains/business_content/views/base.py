@@ -24,7 +24,9 @@ class VendorContentBase(APIView):
     permission_classes = [IsAuthenticated]
 
     model = None
-    not_found_message = _("Content not found.")
+    #: Subclasses set the message for a missing row; there is no generic
+    #: default because every route names its own resource.
+    not_found_message = None
     ordering_fields = ("id", "title", "slug", "status", "created_at", "updated_at")
     default_ordering = "-updated_at"
 
